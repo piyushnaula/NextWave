@@ -1,0 +1,1597 @@
+/*
+ * Designer classes ported from the HTML export so React markup can mirror the screens 1:1.
+ * Page-specific variants (bigger buttons on phone screens, dark projector page) live next to
+ * those pages; keep this file to the shared vocabulary.
+ */
+/* Every font size is in rem, so this one value scales all text (80% = 12.8px with the
+   browser default of 16px). Using a percentage keeps the user's browser font setting working. */
+html {
+  font-size: 80%;
+}
+html,
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+  margin: 0;
+  font-weight: 600;
+}
+p {
+  margin: 0;
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+dl,
+dd {
+  margin: 0;
+}
+a {
+  color: var(--ink);
+}
+a:hover {
+  color: var(--ink-2);
+}
+button {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.card {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow);
+}
+.soft {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.label {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--muted);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.disp {
+  font-family: var(--font-display);
+}
+.hand {
+  font-family: var(--font-hand);
+}
+.muted {
+  color: var(--muted);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--tint);
+  padding: 4px 10px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.b-ok {
+  background: var(--lime);
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.b-warn {
+  background: var(--warn-bg);
+  border-color: var(--warn-line);
+  color: var(--warn);
+}
+.b-bad {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+.b-mute {
+  background: #fff;
+  border-color: var(--line);
+  color: var(--muted);
+}
+.b-ink {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--lime);
+}
+.b-blue {
+  background: var(--blue-bg);
+  border-color: rgba(61, 68, 240, 0.4);
+  color: var(--blue-ink);
+}
+.hl {
+  background: linear-gradient(transparent 18%, var(--lime) 18%, var(--lime) 92%, transparent 92%);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: var(--ctl);
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 2px solid var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.875rem;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.15s;
+  white-space: nowrap;
+  background: #fff;
+  color: var(--ink);
+}
+.btn:active {
+  transform: translate(1px, 1px);
+}
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+.btn-p {
+  background: var(--ink);
+  color: var(--lime);
+  box-shadow: 3px 3px 0 var(--lime);
+}
+.btn-p:hover {
+  background: var(--ink-2);
+  color: var(--lime);
+}
+.btn-g {
+  background: #fff;
+  color: var(--ink);
+}
+.btn-g:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+.btn-m {
+  background: var(--lime);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.btn-m:hover {
+  filter: brightness(0.95);
+  color: var(--ink);
+}
+.btn-d {
+  background: var(--coral);
+  color: #fff;
+  box-shadow: 4px 4px 0 var(--ink);
+}
+.btn-d:hover {
+  filter: brightness(0.95);
+  color: #fff;
+}
+.btn-lg {
+  height: var(--ctl-lg);
+  padding: 0 20px;
+  font-size: 0.9375rem;
+}
+.btn-sm {
+  height: var(--ctl-sm);
+  padding: 0 12px;
+  font-size: var(--fs-xs);
+  border-radius: 10px;
+}
+.btn-xs {
+  height: var(--ctl-xs);
+  padding: 0 10px;
+  font-size: var(--fs-2xs);
+  border-radius: 8px;
+}
+.btn-block {
+  width: 100%;
+}
+/* Roll call roster: one column on phones, two or more side by side on wide screens so a
+   60-student class fits in far fewer screens. The 1px gap over a line-coloured background
+   draws the cell borders. */
+.roster-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 1px;
+  background: var(--line);
+}
+.roster-grid > li {
+  background: var(--surface);
+}
+/* Fills the spare height of a column and scrolls (announcement preview, review audit log).
+   Side by side (wide screens): basis 0, so long content never makes the column taller. Stacked
+   on narrow screens it takes its natural height, capped. */
+.fill-scroll {
+  flex: 1 1 auto;
+  max-height: 220px;
+  overflow-y: auto;
+}
+@media (min-width: 1200px) {
+  .fill-scroll {
+    flex: 1 1 0;
+    min-height: 80px;
+    max-height: none;
+  }
+}
+/* Panels that sit side by side at the same fixed height (Reports: Sections + Below the limit).
+   Header and footer stay put; the body scrolls. On narrow screens they stack and grow
+   normally, so phones never get a scroll area inside the page scroll. */
+.panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.panel-body thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+@media (min-width: 900px) {
+  .panel {
+    height: var(--panel-h, 460px);
+  }
+  .panel-body {
+    overflow-y: auto;
+  }
+}
+/* ── Phones: tables become stacked rows (see lib/stackTable.ts for the labels) ──
+   Each row is a small card; a labelled cell reads "Header ··· value", an unlabelled one
+   (title, actions, attendance squares) takes the full width. Inline min-widths that make
+   wide tables scroll on desktop are lifted here. */
+@media (max-width: 640px) {
+  table.tbl-stack {
+    min-width: 0 !important;
+    width: 100%;
+  }
+  table.tbl-stack,
+  .tbl-stack tbody,
+  .tbl-stack tr {
+    display: block;
+  }
+  .tbl-stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .tbl-stack tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 10px 14px !important;
+    border-top: 0 !important;
+    border-bottom: 1px solid var(--line);
+  }
+  .tbl-stack td {
+    display: block;
+    flex: 1 1 100%;
+    min-width: 0;
+    padding: 0 !important;
+    text-align: left !important;
+    white-space: normal !important;
+    width: auto !important;
+  }
+  .tbl-stack td[data-label] {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    font-size: var(--fs-sm);
+  }
+  .tbl-stack td[data-label]::before {
+    content: attr(data-label);
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+  }
+  /* Selection checkboxes and trailing actions sit side by side instead of a full line each. */
+  .tbl-stack td.stack-inline {
+    flex: 0 0 auto;
+  }
+  .tbl-stack td.stack-end {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+  /* Tables without headers (e.g. a section's timetable): cells flow on one wrapping line. */
+  .tbl-stack.stack-flow td {
+    flex: 0 1 auto;
+  }
+}
+
+/* Long toggle groups scroll inside themselves on narrow screens (thin scrollbar). */
+.seg-scroll {
+  scrollbar-width: thin;
+}
+
+/* ── Touch screens: comfortable tap targets (WCAG 2.2 target size, 24px minimum) ── */
+@media (pointer: coarse) {
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 22px !important;
+    height: 22px !important;
+  }
+  input[type='range'] {
+    height: 28px;
+  }
+  /* Stand-alone text links ("← All sessions", "Review all →") get a taller hit area without
+     moving the layout: vertical padding on inline elements does not change line height. */
+  #root a:not(.btn):not(.card):not(.nav):not([style*='display']) {
+    padding-block: 5px;
+  }
+  .btn-xs {
+    height: 30px;
+  }
+}
+/* Dense data tables (e.g. Sessions): one line per row. */
+.tbl-compact th,
+.tbl-compact td {
+  padding: 6px 8px;
+  vertical-align: middle;
+}
+.tbl-compact thead th {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.input {
+  width: 100%;
+  height: var(--ctl);
+  border-radius: 12px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 0.9375rem;
+  color: var(--ink);
+}
+.input-sm {
+  height: var(--ctl-sm);
+  border-radius: 10px;
+  padding: 0 10px;
+  font-size: var(--fs-sm);
+}
+.input:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(61, 68, 240, 0.4);
+}
+.input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+textarea.input {
+  height: auto;
+  padding: 10px 12px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.otp {
+  width: 100%;
+  height: 56px;
+  border-radius: 12px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  text-align: center;
+  font: 700 1.5rem var(--font-mono);
+  color: var(--ink);
+}
+.otp:focus {
+  outline: none;
+  background: var(--lime-soft);
+  box-shadow: 0 0 0 3px rgba(61, 68, 240, 0.4);
+}
+.sel {
+  height: var(--ctl-sm);
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  padding: 0 8px;
+  font: 600 var(--fs-xs) var(--font-body);
+  color: var(--ink);
+}
+
+/* ── Dropdowns (every <select> uses .input or .sel) ──
+   1. Closed box, all browsers: our own chevron instead of the platform arrow.
+   2. Open list: Chromium (Chrome, Edge, Brave) supports customizable <select>
+      (appearance: base-select), so the list is drawn in the app's style. Other browsers keep
+      their native list. It stays a real <select>: keyboard, screen readers and phone pickers
+      work unchanged, with no JavaScript. */
+select.input,
+select.sel {
+  appearance: none;
+  cursor: pointer;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%2315161c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+select.sel {
+  padding-right: 28px;
+  background-position: right 9px center;
+  background-size: 10px 7px;
+}
+select.input:hover:not(:disabled),
+select.sel:hover:not(:disabled) {
+  background-color: var(--paper);
+}
+select.input:disabled,
+select.sel:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@supports (appearance: base-select) {
+  select.input,
+  select.sel {
+    appearance: base-select;
+    display: inline-flex;
+    align-items: center;
+    background-image: none;
+    /* A customised select does not clip its text like a native one: keep long options inside. */
+    overflow: hidden;
+    min-width: 0;
+  }
+  select.input {
+    display: flex;
+  }
+  /* The chevron, turned up while the list is open. */
+  select.input::picker-icon,
+  select.sel::picker-icon {
+    content: '';
+    width: 12px;
+    height: 8px;
+    margin-left: auto;
+    background: var(--ink);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    transition: rotate 0.15s;
+  }
+  select.sel::picker-icon {
+    width: 10px;
+    height: 7px;
+  }
+  select.input:open::picker-icon,
+  select.sel:open::picker-icon {
+    rotate: 180deg;
+  }
+  select.input:open,
+  select.sel:open {
+    box-shadow: 0 0 0 3px rgba(61, 68, 240, 0.25);
+  }
+  /* The open list: a card like the rest of the app. */
+  select.input::picker(select),
+  select.sel::picker(select) {
+    appearance: base-select;
+    margin-top: 6px;
+    min-width: anchor-size(width);
+    max-height: min(320px, 50vh);
+    overflow-y: auto;
+    padding: 4px;
+    border: 2px solid var(--ink);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  select.input option,
+  select.sel option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-family: var(--font-body);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  select.input option:hover,
+  select.sel option:hover,
+  select.input option:focus-visible,
+  select.sel option:focus-visible {
+    background: var(--paper);
+    outline: none;
+  }
+  /* Selected: lime, with the check mark on the right. */
+  select.input option:checked,
+  select.sel option:checked {
+    background: var(--lime);
+    font-weight: 700;
+  }
+  select.input option::checkmark,
+  select.sel option::checkmark {
+    order: 1;
+    margin-left: auto;
+    content: '✓';
+    font-weight: 700;
+  }
+  select.input option:disabled,
+  select.sel option:disabled {
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+  /* Placeholder options such as "Note…" or "Pick a section": muted, not highlighted. */
+  select.input option[value=''],
+  select.sel option[value=''] {
+    color: var(--muted);
+  }
+  select.input option[value='']:checked,
+  select.sel option[value='']:checked {
+    background: transparent;
+    font-weight: 500;
+  }
+  select.input option[value='']::checkmark,
+  select.sel option[value='']::checkmark {
+    content: '';
+  }
+}
+input[type='range'] {
+  width: 100%;
+  accent-color: var(--ink);
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--ink);
+  border: 2px solid transparent;
+  transition: all 0.15s;
+}
+.nav:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+/* ── App shell: sidebar + content ──
+   ≥ 820px: sidebar beside the content, sticky; the menu scrolls inside it and the account card
+   (name, Sign out) stays visible. < 820px (phones, portrait tablets): a top bar with a Menu
+   button opens the sidebar as a slide-in drawer, so pages start at the top of the screen.
+   Page padding steps down with the width (--main-pad is the desktop value from AppShell). */
+.app-root {
+  display: flex;
+  min-height: 100vh;
+}
+.app-main {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: var(--main-pad, 40px 32px);
+}
+.app-topbar,
+.app-side-close {
+  display: none;
+}
+@media (max-width: 1100px) {
+  .app-main {
+    padding: 28px 24px;
+  }
+}
+@media (max-width: 819px) {
+  .app-root {
+    display: block;
+  }
+  .app-main {
+    padding: 18px 14px 28px;
+  }
+  .app-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 56px;
+    padding: 0 12px;
+    background: var(--surface);
+    border-bottom: 2px solid var(--ink);
+  }
+  .app-side-close {
+    display: inline-flex;
+  }
+  /* The drawer comes in from the right, where the Menu button is. */
+  .app-side {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    right: 0;
+    z-index: 60;
+    width: min(300px, 86vw);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-right: 0;
+    border-left: 2px solid var(--ink);
+    transform: translateX(105%);
+    /* Closing: slide out, then hide (visibility switches after the 0.2s slide). */
+    transition:
+      transform 0.2s ease,
+      visibility 0s linear 0.2s;
+    visibility: hidden;
+  }
+  /* Opening: visible at once (so focus can move into it), then slide in. */
+  .app-side.open {
+    transform: none;
+    visibility: visible;
+    transition:
+      transform 0.2s ease,
+      visibility 0s;
+    box-shadow: -8px 0 0 rgba(21, 22, 28, 0.18);
+  }
+  .app-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(21, 22, 28, 0.45);
+  }
+}
+@media (max-width: 819px) and (prefers-reduced-motion: reduce) {
+  .app-side {
+    transition: none;
+  }
+}
+.app-side {
+  flex: 0 0 240px;
+  background: var(--surface);
+  border-right: 2px solid var(--ink);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.app-side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.app-side-me {
+  flex: none;
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding: 14px 12px 4px;
+}
+@media (min-width: 820px) {
+  .app-side {
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    height: 100vh;
+    height: 100dvh;
+  }
+  .app-side-nav {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+@media (min-width: 820px) and (max-height: 760px) {
+  .app-side .nav {
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+}
+.nav.on {
+  background: var(--lime);
+  border-color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  background: var(--ink);
+  color: var(--lime);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.row {
+  border-bottom: 1px solid var(--line);
+}
+.row:last-child {
+  border-bottom: 0;
+}
+.bar {
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ink);
+  background: var(--tint);
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--lime);
+}
+/* Announcements + notifications (Announcements / ComposeAnnouncement / Notifications screens) */
+.file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: #fff;
+  padding: 6px 10px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.node {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 0.875rem;
+}
+.node input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--ink);
+}
+.lock {
+  opacity: 0.55;
+}
+.note {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 16px 20px;
+  text-decoration: none;
+  color: var(--ink);
+  transition: background 0.15s;
+}
+.note:hover {
+  background: #f4f2ea;
+  color: var(--ink);
+}
+.ic {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  display: grid;
+  place-items: center;
+  background: #fff;
+}
+.unread {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3d44f0;
+  flex: none;
+  margin-top: 8px;
+}
+/* Chat (Chat / ChatActions / AdminModeration screens) */
+.conv {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: all 0.15s;
+  width: 100%;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  text-decoration: none;
+}
+.conv:hover {
+  background: #f4f2ea;
+}
+.conv.on {
+  background: #fff;
+  border-color: var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
+}
+.av {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  display: grid;
+  place-items: center;
+  font: 700 var(--fs-xs) var(--font-mono);
+}
+.menu button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  font: 600 0.875rem var(--font-body);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
+.menu button:hover,
+.menu button:focus-visible {
+  background: #f4f2ea;
+}
+.quote {
+  border-radius: 12px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  padding: 12px 14px;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+.ctx {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  padding: 3px 0;
+}
+/* Chat: the usual page header, then cards (list · conversation · details) filling the rest of the
+   screen; messages scroll inside the conversation card. Heights subtract the shell's padding at
+   each breakpoint (and the 56px top bar on phones). Details hide under 1100px; under 760px one
+   pane shows at a time, and inside a conversation the page header steps aside for the messages. */
+.chat-back {
+  display: none;
+}
+.chat-shell {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 80px);
+  min-height: 520px;
+}
+.chat-shell .chat-head > div {
+  margin-bottom: 18px;
+}
+.chat-panes {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 20px;
+}
+/* The details column needs room: below 1500px it hides and a "Details" button opens it in a dialog,
+   so the conversation never gets squeezed. */
+.chat-details-toggle {
+  display: none;
+}
+@media (max-width: 1499px) {
+  .chat-details {
+    display: none !important;
+  }
+  .chat-details-toggle {
+    display: inline-flex;
+  }
+}
+@media (max-width: 1100px) {
+  .chat-shell {
+    height: calc(100dvh - 56px);
+  }
+}
+@media (max-width: 480px) {
+  .chat-type-badge {
+    display: none;
+  }
+}
+@media (max-width: 819px) {
+  .chat-shell {
+    height: calc(100dvh - 56px - 46px);
+    min-height: 420px;
+  }
+}
+@media (max-width: 760px) {
+  /* Phones: "+ New chat" stays at the top right, level with the title, instead of wrapping
+     onto its own line under the subtitle. */
+  /* !important: PageHeader sets these inline. */
+  .chat-head .page-head {
+    flex-wrap: nowrap !important;
+    align-items: flex-start !important;
+    gap: 12px !important;
+  }
+  .chat-head .page-head-text {
+    flex: 1 1 auto;
+  }
+  /* Any page header wrapped in .head-inline (Meetings): the action stays at the top right, level
+     with the title, as a compact button. !important: PageHeader sets these inline. */
+  .head-inline .page-head {
+    flex-wrap: nowrap !important;
+    align-items: flex-start !important;
+    gap: 12px !important;
+  }
+  .head-inline .page-head-text {
+    flex: 1 1 auto;
+  }
+  .head-inline .page-head-actions {
+    flex: none;
+    margin-top: 4px;
+  }
+  /* Meetings without the inline form: Coming up and Ended take their own height. */
+  .meet-col {
+    grid-template-rows: auto auto !important;
+  }
+  /* Phones: no subtitle, so the title and "+ New chat" sit on one line. */
+  .chat-head .page-head-text p {
+    display: none;
+  }
+  .chat-head .page-head {
+    align-items: center !important;
+  }
+  .chat-head .page-head-actions {
+    flex: none;
+  }
+  .chat-head .page-head-actions .btn {
+    height: var(--ctl-sm);
+    padding: 0 12px;
+    font-size: var(--fs-xs);
+  }
+  .chat-shell .chat-list {
+    width: 100% !important;
+  }
+  .chat-shell.has-thread .chat-list,
+  .chat-shell:not(.has-thread) .chat-empty,
+  .chat-shell.has-thread .chat-head {
+    display: none !important;
+  }
+  .chat-back {
+    display: inline-flex;
+  }
+}
+/* Meeting list rows (Meetings pages). Each row lays itself out by its own width, so it looks right
+   in a full-width card on a phone and in the narrower list beside the New meeting form:
+   wide → time · title · actions on one line; medium → actions on a second line under the title;
+   narrow → time as a small label above the title, then the actions. */
+.meet-row {
+  container-type: inline-size;
+  padding: 14px 20px;
+}
+.meet-row-in {
+  display: grid;
+  grid-template-columns: var(--time-w, 86px) minmax(0, 1fr) auto;
+  grid-template-areas: 'time main actions';
+  align-items: center;
+  gap: 8px 12px;
+}
+.meet-row-in.no-time {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'main actions';
+}
+.meet-row-time {
+  grid-area: time;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.meet-row-main {
+  grid-area: main;
+  min-width: 0;
+}
+.meet-row-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@container (max-width: 620px) {
+  .meet-row-in {
+    grid-template-columns: var(--time-w, 86px) minmax(0, 1fr);
+    grid-template-areas:
+      'time main'
+      '. actions';
+  }
+  .meet-row-in.no-time {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'main'
+      'actions';
+  }
+  .meet-row-actions {
+    justify-content: flex-start;
+  }
+}
+@container (max-width: 420px) {
+  .meet-row-in,
+  .meet-row-in.no-time {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'time'
+      'main'
+      'actions';
+    row-gap: 6px;
+  }
+  .meet-row-time {
+    font-size: var(--fs-2xs);
+    color: var(--muted);
+  }
+}
+@media (max-width: 760px) {
+  .meet-row {
+    padding: 12px 16px;
+  }
+}
+/* Meeting room on tablets and phones (≤ 900px, same breakpoint as the canvas view): the stage and
+   tiles on top, the People / Chat panel underneath at full width (it scrolls inside), smaller
+   tile grid, compact control bar. Desktop keeps the side-by-side layout. */
+@media (max-width: 900px) {
+  .room-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .room-side {
+    width: auto !important;
+    flex: 0 0 auto !important;
+    height: min(45dvh, 420px);
+    min-height: 240px;
+    border-left: 0 !important;
+    border-top: 2px solid var(--ink);
+  }
+  .room-split {
+    grid-template-columns: 1fr !important;
+  }
+  /* The stage keeps a 16:9 shape (a shared screen stays readable) instead of shrinking to its text. */
+  .room-stage {
+    flex: none !important;
+    aspect-ratio: 16 / 9;
+  }
+  .room-peers {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .room-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+  .room-controls {
+    gap: 6px !important;
+    padding: 8px !important;
+  }
+  .room-controls .btn {
+    height: var(--ctl-sm);
+    padding: 0 10px;
+    font-size: var(--fs-xs);
+  }
+}
+@media (max-width: 480px) {
+  .room-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  /* Phones: compact header. */
+  .room-head {
+    padding: 8px 12px !important;
+    gap: 8px !important;
+  }
+  /* Canvas header: the mode toggle and the Video/Canvas switch share one compact row. */
+  .cv-head .cv-mode {
+    margin-left: 0 !important;
+  }
+  .cv-head .cv-view {
+    margin-left: auto !important;
+  }
+  .cv-head .cv-mode button,
+  .cv-head .cv-view > * {
+    height: 28px !important;
+    padding: 0 6px !important;
+    font-size: var(--fs-2xs) !important;
+  }
+  .cv-head {
+    column-gap: 6px !important;
+  }
+}
+/* Room controls carry an icon and a label; header buttons open the People / Chat sheet. */
+.room-ico {
+  flex: none;
+}
+.room-sheet-btn,
+.room-sheet-close {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+.room-sheet-btn.with-text {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+}
+.room-sheet-btn[aria-expanded='true'] {
+  background: var(--ink);
+  color: var(--lime);
+}
+.room-sheet-close {
+  margin-left: auto;
+}
+.room-sheet-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--lime);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+/* Phones (≤ 760px, the same query as PHONE_QUERY in JS): the People / Chat panel leaves the page
+   and becomes a full-screen sheet opened from the header, so the stage takes the freed space.
+   Controls turn into one row of icon buttons; the label stays as the accessible name. */
+@media (max-width: 760px) {
+  .room-sheet:not([data-open]) {
+    display: none !important;
+  }
+  .room-sheet[data-open] {
+    position: fixed;
+    inset: 0;
+    /* Below dialogs (z 50): a confirm or presence check opened from the sheet shows on top. */
+    z-index: 45;
+    width: auto !important;
+    height: auto;
+    min-height: 0;
+    border: 0 !important;
+    animation: nw-sheet 0.2s ease-out;
+  }
+  .room-stage {
+    flex: 1 1 auto !important;
+    aspect-ratio: auto;
+    min-height: 200px;
+  }
+  .room-split {
+    grid-template-rows: minmax(200px, 1fr) auto;
+  }
+  .room-controls {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    justify-content: space-evenly !important;
+    gap: 6px !important;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom)) !important;
+  }
+  .room-controls .btn {
+    flex: 0 1 44px;
+    min-width: 36px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    box-shadow: none;
+  }
+  .room-controls .ctl-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}
+/* Tablets: seven icon + label buttons don't fit one row at 768px, so the labels carry it alone. */
+@media (min-width: 761px) and (max-width: 900px) {
+  .room-controls .room-ico {
+    display: none;
+  }
+}
+@keyframes nw-sheet {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-sheet[data-open] {
+    animation: none;
+  }
+}
+/* Meeting room (MeetingRoom / PresenceCheck screens) */
+.tile {
+  position: relative;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--surface);
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+}
+.tile video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tile .av {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 0;
+  background: #3f3e39;
+  color: var(--lime);
+  font: 700 0.875rem var(--font-mono);
+}
+.tile .nm {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  font: 600 var(--fs-2xs) var(--font-body);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  z-index: 1;
+}
+.tile.speak {
+  box-shadow: 0 0 0 3px var(--lime);
+  animation: nw-speak 1.2s ease-in-out infinite;
+}
+@keyframes nw-speak {
+  50% {
+    box-shadow: 0 0 0 6px rgba(221, 247, 91, 0.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile.speak {
+    animation: none;
+  }
+}
+.svc {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.stat {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 16px;
+}
+.num {
+  font-family: var(--font-display);
+  font-size: var(--fs-stat);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+  line-height: 1.1;
+}
+.sub {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--ok);
+  margin-top: 4px;
+}
+.dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--live);
+  animation: nw-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+.dot.red {
+  background: var(--coral);
+  animation-duration: 1.6s;
+}
+.lift {
+  transition: transform 0.15s;
+}
+.lift:hover {
+  transform: translateY(-2px);
+}
+.pop {
+  animation: nw-pop 0.3s ease-out;
+}
+.tg {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.tg:last-child {
+  border-bottom: 0;
+}
+.tg input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 700 var(--fs-2xs) var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+.step i {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  font-style: normal;
+}
+.tool {
+  /* fixed size: a short canvas rail scrolls instead of squeezing the buttons */
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--ink);
+}
+.tool:hover {
+  background: var(--paper);
+}
+.tool.on {
+  background: var(--lime);
+  border-color: var(--ink);
+}
+.callout {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #fff;
+  padding: 12px 16px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.callout.ok {
+  border-color: var(--ok-line);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.callout.bad {
+  border-color: rgba(255, 91, 58, 0.4);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.callout.warn {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.dlg {
+  background: var(--surface);
+  border: 2px solid var(--ink);
+  border-radius: 22px;
+  box-shadow: var(--shadow-lg);
+}
+.modal {
+  animation: nw-modal 0.4s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.toast {
+  animation: nw-toast 0.35s ease-out;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes nw-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes nw-pop {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes nw-modal {
+  from {
+    transform: translateY(24px) scale(0.96);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes nw-toast {
+  from {
+    transform: translateY(12px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes nw-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot,
+  .pop,
+  .modal,
+  .toast {
+    animation: none;
+  }
+}
+
+/* ── canvas (M7) ── */
+.a-create { background: var(--lime); border-color: var(--ink); }
+.a-update { background: #fff; border-color: rgba(21, 22, 28, 0.2); color: var(--ink-2); }
+.a-delete { background: #fff5dc; border-color: #f3d48a; color: #8a5a00; }
+.a-rej { background: var(--danger-bg); border-color: rgba(255, 91, 58, 0.5); color: var(--danger); }
+.a-host { background: var(--ink); border-color: var(--ink); color: var(--lime); }
+.a-restore { background: #eef0ff; border-color: rgba(61, 68, 240, 0.4); color: #2b31b8; }
+.tool[disabled] { opacity: 0.35; cursor: not-allowed; }
+.cv-stage { background: #fffefb; background-image: radial-gradient(rgba(21, 22, 28, 0.16) 1px, transparent 1px); background-size: 22px 22px; }
+/* Our own tool rail replaces Excalidraw's top toolbar; its style panel moves right of the rail. */
+.cv-board .excalidraw .App-toolbar-container,
+.cv-board .excalidraw .default-sidebar-trigger,
+.cv-board .excalidraw .main-menu-trigger,
+.cv-board .excalidraw .help-icon { display: none !important; }
+.cv-board .excalidraw .App-menu_top { padding-left: 64px; }
+/* Drawing tool rail: a column at the board's left edge. On a short screen it scrolls instead of
+   losing its last buttons under the edge; it stops above the board's zoom / undo bar (~56 px). */
+.cv-rail {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  z-index: 5;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: calc(100% - 88px);
+  overflow-y: auto;
+}
+.cv-rail-sep {
+  flex: none;
+  height: 1px;
+  margin: 4px 2px;
+  background: rgba(21, 22, 28, 0.15);
+}
+/* Phones: the rail is a row across the top of the board, so drawing gets the full width. The
+   buttons share the row evenly (down to 28 px each; past that the row scrolls sideways). */
+@media (max-width: 760px) {
+  .cv-rail {
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    padding: 4px;
+    flex-direction: row;
+    gap: 1px;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .cv-rail .tool {
+    flex: 1 1 0;
+    min-width: 28px;
+    max-width: 44px;
+    width: auto;
+    height: 36px;
+  }
+  .cv-rail-sep {
+    width: 1px;
+    height: auto;
+    margin: 4px 3px;
+  }
+  /* The student's "You can" card is hidden on phones: it covered most of the board. The mode chip
+     in the header and the view-only / blocked banner still say what the student can do. */
+  .cv-rules {
+    display: none;
+  }
+  /* Excalidraw's own top bar (style panel) starts below the rail instead of beside it. */
+  .cv-board .excalidraw .App-menu_top {
+    padding-left: 0;
+    margin-top: 52px;
+  }
+}
+.cv-board .excalidraw { --color-primary: #3d44f0; }
+.cv-host { flex: 1; min-height: 0; display: flex; }
+.cv-aside { width: 300px; flex: none; border-left: 2px solid var(--ink); background: var(--surface); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+/* Narrow screens: the board keeps the top, host tools scroll underneath. */
+@media (max-width: 900px) {
+  .cv-host { flex-direction: column; }
+  .cv-host > .cv-stage { flex: 1 1 60%; min-height: 320px; }
+  .cv-aside { width: auto; flex: 0 1 40%; border-left: 0; border-top: 2px solid var(--ink); }
+}

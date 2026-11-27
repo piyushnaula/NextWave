@@ -1,0 +1,140 @@
+# NextWave edge (rendered by the nginx image's envsubst: ${APP_DOMAIN}, ${FILES_DOMAIN}, ${RTC_DOMAIN}).
+# One Nginx terminates TLS for three names:
+#   APP_DOMAIN   web app + /api + /socket.io           → api:3000 (sticky not needed: Socket.IO uses the Redis adapter)
+#   FILES_DOMAIN presigned uploads/downloads           → s3:8333 (Host is passed through: it is part of the S3 signature)
+#   RTC_DOMAIN   LiveKit signalling (WebSocket)        → livekit:7880 (media goes over UDP 7882 / TCP 7881 directly)
+#
+# No per-IP request limits here on purpose: the whole campus Wi-Fi reaches us from a few NAT
+# addresses, so an IP limit would lock out a lecture hall. The API limits per user and per
+# account (Redis), see docs/runbook.md "Rate limits".
+
+map $http_upgrade $connection_upgrade {
+  default upgrade;
+  '' close;
+}
+
+# Content-Security-Policy for the web app. Inline styles are needed by React style props and the
+# canvas; scripts are only our own bundle ('wasm-unsafe-eval' for the canvas font subsetting).
+map $host $nw_csp {
+  default "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://${FILES_DOMAIN}; media-src 'self' blob: https://${FILES_DOMAIN}; font-src 'self' data:; connect-src 'self' https://${FILES_DOMAIN} https://${RTC_DOMAIN} wss://${RTC_DOMAIN}; worker-src 'self' blob:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+}
+
+log_format nw '$remote_addr - [$time_local] "$request_method $uri" $status $body_bytes_sent $request_time "$http_user_agent" rid=$request_id';
+server_tokens off;
+
+upstream nw_api {
+  server api:3000;
+  keepalive 32;
+}
+
+# ── HTTP: ACME challenges, everything else to HTTPS ──
+server {
+  listen 80 default_server;
+  server_name _;
+  location /.well-known/acme-challenge/ {
+    root /var/www/certbot;
+  }
+  location / {
+    return 301 https://$host$request_uri;
+  }
+}
+
+# ── Web app + API ──
+server {
+  listen 443 ssl;
+  http2 on;
+  server_name ${APP_DOMAIN};
+  include /etc/nginx/snippets/tls.conf;
+  access_log /var/log/nginx/access.log nw;
+
+  root /usr/share/nginx/html;
+  # Roster CSVs are the largest bodies the API accepts (2 MB); files go straight to storage.
+  client_max_body_size 3m;
+
+  location /api/ {
+    include /etc/nginx/snippets/proxy.conf;
+    # Keep-alive to the upstream pool.
+    proxy_set_header Connection "";
+    proxy_read_timeout 60s;
+    proxy_pass http://nw_api;
+  }
+
+  # LiveKit calls the webhook from inside the network; nobody outside needs it.
+  location = /api/v1/webhooks/livekit {
+    return 404;
+  }
+
+  location /socket.io/ {
+    include /etc/nginx/snippets/proxy.conf;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 75s;
+    proxy_pass http://nw_api;
+  }
+
+  # Prometheus scrapes api:3000/metrics on the private network; never from the internet.
+  location = /metrics {
+    return 404;
+  }
+
+  # Hashed build output: cache for a year.
+  location /assets/ {
+    include /etc/nginx/snippets/security-headers.conf;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    try_files $uri =404;
+  }
+
+  # Service worker and the app shell must always be fresh, or users keep an old build.
+  location = /sw.js {
+    include /etc/nginx/snippets/security-headers.conf;
+    add_header Cache-Control "no-cache" always;
+    try_files $uri =404;
+  }
+
+  location / {
+    include /etc/nginx/snippets/security-headers.conf;
+    add_header Cache-Control "no-cache" always;
+    try_files $uri /index.html;
+  }
+}
+
+# ── Object storage (presigned URLs only; the bucket is private) ──
+server {
+  listen 443 ssl;
+  http2 on;
+  server_name ${FILES_DOMAIN};
+  include /etc/nginx/snippets/tls.conf;
+  access_log /var/log/nginx/access.log nw;
+
+  # Policy allows up to 50 MB per file.
+  client_max_body_size 60m;
+  proxy_request_buffering off;
+  proxy_buffering off;
+
+  location / {
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_http_version 1.1;
+    proxy_pass http://s3:8333;
+  }
+}
+
+# ── LiveKit signalling ──
+server {
+  listen 443 ssl;
+  http2 on;
+  server_name ${RTC_DOMAIN};
+  include /etc/nginx/snippets/tls.conf;
+
+  location / {
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 300s;
+    proxy_pass http://livekit:7880;
+  }
+}

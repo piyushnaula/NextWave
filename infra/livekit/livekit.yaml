@@ -1,0 +1,17 @@
+# LiveKit dev config. Keys match LIVEKIT_API_KEY / LIVEKIT_API_SECRET in .env.example (dev only).
+# LiveKit ≥ 1.10 refuses secrets shorter than 32 characters.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+keys:
+  devkey: devsecret-nextwave-local-livekit-01
+webhook:
+  api_key: devkey
+  urls:
+    - http://host.docker.internal:3000/api/v1/webhooks/livekit
+room:
+  empty_timeout: 300
+logging:
+  level: info

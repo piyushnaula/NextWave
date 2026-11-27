@@ -1,0 +1,53 @@
+{
+  "name": "nextwave",
+  "private": true,
+  "version": "0.1.0",
+  "description": "NextWave \u2014 campus communication and smart attendance platform (GEHU)",
+  "workspaces": [
+    "packages/shared",
+    "packages/canvas-core",
+    "apps/api",
+    "apps/web"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "infra:up": "docker compose -f infra/docker-compose.yml up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml down",
+    "build:packages": "npm run build -w @nextwave/shared -w @nextwave/canvas-core",
+    "db:migrate": "npm run db:migrate -w @nextwave/api",
+    "db:seed": "npm run db:seed -w @nextwave/api",
+    "db:reset": "npm run db:reset -w @nextwave/api",
+    "dev": "npm run build:packages && concurrently -k -n pkg,api,worker,web -c gray,blue,magenta,green \"npm run dev:packages\" \"npm run dev -w @nextwave/api\" \"npm run dev:worker -w @nextwave/api\" \"npm run dev -w @nextwave/web\"",
+    "dev:packages": "concurrently -k -n shared,canvas \"npm run dev -w @nextwave/shared\" \"npm run dev -w @nextwave/canvas-core\"",
+    "build": "npm run build:packages && npm run build -w @nextwave/api && npm run build -w @nextwave/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "npm run test --workspaces --if-present",
+    "test:e2e": "npm run test:e2e -w @nextwave/web"
+  },
+  "devDependencies": {
+    "concurrently": "9.2.5",
+    "prettier": "3.9.10",
+    "typescript": "5.9.3",
+    "eslint": "9.39.5",
+    "typescript-eslint": "8.72.0",
+    "eslint-plugin-react-hooks": "5.2.0",
+    "globals": "16.5.0"
+  },
+  "allowScripts": {
+    "@prisma/engines@6.19.3": true,
+    "@prisma/client@6.19.3": true,
+    "prisma@6.19.3": true,
+    "esbuild@0.27.7": true,
+    "esbuild@0.28.2": true,
+    "msgpackr-extract": false
+  },
+  "overrides": {
+    "lodash-es": "4.18.1",
+    "@excalidraw/excalidraw": {
+      "nanoid@^3": "3.3.20"
+    }
+  }
+}

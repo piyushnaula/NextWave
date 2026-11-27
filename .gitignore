@@ -1,0 +1,19 @@
+node_modules/
+dist/
+dist-e2e/
+build/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+.vite/
+playwright-report/
+test-results/
+apps/api/uploads/
+# copied from @excalidraw/excalidraw by apps/web/scripts/copy-excalidraw-fonts.mjs
+apps/web/public/fonts/
+*.tsbuildinfo
+# k6 inputs exported from a local database (emails)
+load-tests/data/

@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/coverage
+**/.vite
+**/*.tsbuildinfo
+**/playwright-report
+**/test-results
+.git
+.claude
+.env
+.env.*
+!.env.example
+docs
+load-tests
+apps/api/uploads

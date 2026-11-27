@@ -1,0 +1,1128 @@
+// NextWave data model — see docs/design/03-data-model.md.
+// Partial unique indexes Prisma cannot express live in migration SQL (marked "raw SQL").
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum Role {
+  STUDENT
+  FACULTY
+  HEAD
+  ADMIN
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  BLOCKED
+}
+
+enum UnitType {
+  UNIVERSITY
+  COURSE
+  YEAR
+  SECTION
+}
+
+enum MemberRole {
+  STUDENT
+  TEACHER
+  HEAD
+}
+
+enum OtpPurpose {
+  SIGNUP
+  RESET
+  CHANGE_PASSWORD
+}
+
+enum FlagType {
+  ID_MISMATCH
+  ROSTER_DISPUTE
+}
+
+enum FlagStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum SlotMode {
+  IN_PERSON
+  ONLINE
+  LAB
+}
+
+enum ImportStatus {
+  VALIDATED
+  COMMITTING
+  COMMITTED
+  UNDONE
+  FAILED
+}
+
+enum ConversationType {
+  DIRECT
+  GROUP
+  SECTION
+  BROADCAST
+  MEETING
+}
+
+enum ConvMemberRole {
+  MEMBER
+  MOD
+  OWNER
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  FILE
+  SYSTEM
+}
+
+enum ReportReason {
+  SPAM
+  ABUSE
+  CHEATING
+  HARMFUL_FILE
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  REMOVED
+  MUTED
+  KICKED
+  DISMISSED
+}
+
+enum MediaPurpose {
+  CHAT
+  ANNOUNCEMENT
+}
+
+enum MediaStatus {
+  UPLOADING
+  READY
+  BLOCKED
+}
+
+enum Priority {
+  NORMAL
+  IMPORTANT
+}
+
+enum NotificationCategory {
+  ATTENDANCE
+  ANNOUNCEMENT
+  MEETING
+  CHAT
+  APPEAL
+  SECURITY
+  SYSTEM
+}
+
+/// ROLL_CALL: teacher marked the roster in the app · CSV_IMPORT: teacher imported a file · MEETING: online class
+enum AttendanceMode {
+  ROLL_CALL
+  CSV_IMPORT
+  MEETING
+}
+
+enum SessionStatus {
+  REVIEW
+  FINAL
+  UNLOCKED
+}
+
+enum RecordStatus {
+  NOT_MARKED
+  PRESENT
+  REVIEW
+  ABSENT
+  EXCUSED
+}
+
+enum DecidedBy {
+  SYSTEM
+  TEACHER
+  APPEAL
+  ADMIN
+}
+
+enum PresenceCheckResult {
+  ANSWERED
+  MISSED
+  NOT_ASKED
+}
+
+enum AppealStatus {
+  OPEN
+  ACCEPTED
+  REJECTED
+}
+
+enum MeetingAccess {
+  SECTION
+  COURSE
+  ORG
+  INVITE
+}
+
+enum MeetingStatus {
+  SCHEDULED
+  LIVE
+  ENDED
+}
+
+enum CanvasMode {
+  HOST_ONLY
+  DRAW_ALL_EDIT_OWN
+  ALL_FULL
+}
+
+enum PresenceEventType {
+  JOIN
+  LEAVE
+  CHECK_OK
+}
+
+enum CanvasAction {
+  CREATE
+  UPDATE
+  DELETE
+  RESTORE
+  CLEAR
+  UNDO_CLEAR
+  MODE_CHANGE
+  BLOCK_USER
+  UNBLOCK_USER
+  REJECTED
+}
+
+enum SnapshotKind {
+  CLEAR
+  PERIODIC
+  FINAL
+}
+
+enum BackupKind {
+  BACKUP
+  RESTORE_TEST
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model Organization {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  emailDomain String   @map("email_domain")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  units          OrgUnit[]
+  users          User[]
+  rosterEntries  RosterEntry[]
+  subjects       Subject[]
+  policyVersions PolicyVersion[]
+
+  @@map("organizations")
+}
+
+model User {
+  id                String     @id @default(uuid()) @db.Uuid
+  orgId             String     @map("org_id") @db.Uuid
+  email             String     @unique
+  name              String
+  passwordHash      String     @map("password_hash")
+  role              Role       @default(STUDENT)
+  /// true when an admin set the role by hand (roster import will warn instead of overwrite)
+  roleOverridden    Boolean    @default(false) @map("role_overridden")
+  status            UserStatus @default(PENDING)
+  blockedReason     String?    @map("blocked_reason")
+  enrollmentId      String?    @unique @map("enrollment_id")
+  emailEnrollmentId String?    @map("email_enrollment_id")
+  idMismatch        Boolean    @default(false) @map("id_mismatch")
+  department        String?
+  onboardedAt       DateTime?  @map("onboarded_at") @db.Timestamptz(6)
+  requestedAt       DateTime?  @map("requested_at") @db.Timestamptz(6)
+  approvedById      String?    @map("approved_by") @db.Uuid
+  lastLoginAt       DateTime?  @map("last_login_at") @db.Timestamptz(6)
+  passwordChangedAt DateTime?  @map("password_changed_at") @db.Timestamptz(6)
+  createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org               Organization         @relation(fields: [orgId], references: [id])
+  settings          UserSettings?
+  sessions          AuthSession[]
+  pushSubscriptions PushSubscription[]
+  memberships       UnitMember[]
+  teaching          TeachingAssignment[]
+  teachesCourses    TeacherCourse[]
+  canTeach          TeacherSubject[]
+  timetableSlots    TimetableSlot[]      @relation("SlotTeacher")
+  flags             AdminFlag[]          @relation("FlagUser")
+  notifications     Notification[]
+  convMemberships   ConversationMember[]
+  messages          Message[]            @relation("MessageSender")
+  announcements     Announcement[]
+  attendanceTaught  AttendanceSession[]  @relation("SessionTeacher")
+  attendanceRecords AttendanceRecord[]   @relation("RecordStudent")
+  appeals           AttendanceAppeal[]   @relation("AppealStudent")
+  hostedMeetings    Meeting[]            @relation("MeetingHost")
+  auditLogs         AuditLog[]
+
+  @@index([status])
+  @@index([role])
+  @@map("users")
+}
+
+model RosterEntry {
+  id           String   @id @default(uuid()) @db.Uuid
+  orgId        String   @map("org_id") @db.Uuid
+  email        String
+  name         String
+  enrollmentId String?  @map("enrollment_id")
+  role         Role
+  sectionId    String?  @map("section_id") @db.Uuid
+  department   String?
+  importId     String?  @map("import_id") @db.Uuid
+  /// staff placement applied when the person signs up: { assignments?: [{sectionId, subjectId}], headOf?: courseId }
+  extra        Json     @default("{}")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  org     Organization @relation(fields: [orgId], references: [id])
+  section OrgUnit?     @relation(fields: [sectionId], references: [id])
+
+  @@unique([orgId, email])
+  @@index([enrollmentId])
+  @@map("roster_entries")
+}
+
+model OtpChallenge {
+  id         String     @id @default(uuid()) @db.Uuid
+  email      String
+  purpose    OtpPurpose
+  codeHash   String     @map("code_hash")
+  /// pending sign-up data (name, password hash) — never the plain password
+  payload    Json?
+  attempts   Int        @default(0)
+  expiresAt  DateTime   @map("expires_at") @db.Timestamptz(6)
+  lastSentAt DateTime   @map("last_sent_at") @db.Timestamptz(6)
+  consumedAt DateTime?  @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([email, purpose])
+  @@map("otp_challenges")
+}
+
+model AuthSession {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  familyId    String    @map("family_id") @db.Uuid
+  refreshHash String    @unique @map("refresh_hash")
+  remember    Boolean   @default(false)
+  userAgent   String?   @map("user_agent")
+  ip          String?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastUsedAt  DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(6)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(6)
+  replacedBy  String?   @map("replaced_by") @db.Uuid
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("auth_sessions")
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("push_subscriptions")
+}
+
+model UserSettings {
+  userId          String  @id @map("user_id") @db.Uuid
+  notifyPrefs     Json    @default("{}") @map("notify_prefs")
+  quietEnabled    Boolean @default(true) @map("quiet_enabled")
+  quietStart      String  @default("22:00") @map("quiet_start")
+  quietEnd        String  @default("07:00") @map("quiet_end")
+  facultyDefaults Json    @default("{}") @map("faculty_defaults")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_settings")
+}
+
+model AdminFlag {
+  id         String     @id @default(uuid()) @db.Uuid
+  type       FlagType
+  userId     String     @map("user_id") @db.Uuid
+  data       Json       @default("{}")
+  status     FlagStatus @default(OPEN)
+  resolvedBy String?    @map("resolved_by") @db.Uuid
+  resolvedAt DateTime?  @map("resolved_at") @db.Timestamptz(6)
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation("FlagUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([type, status])
+  @@map("admin_flags")
+}
+
+// ───────────────────────────── Organization ─────────────────────────────
+
+model OrgUnit {
+  id         String    @id @default(uuid()) @db.Uuid
+  orgId      String    @map("org_id") @db.Uuid
+  parentId   String?   @map("parent_id") @db.Uuid
+  type       UnitType
+  name       String
+  shortName  String    @map("short_name")
+  path       String
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  org                 Organization         @relation(fields: [orgId], references: [id])
+  parent              OrgUnit?             @relation("UnitTree", fields: [parentId], references: [id])
+  children            OrgUnit[]            @relation("UnitTree")
+  members             UnitMember[]
+  rosterEntries       RosterEntry[]
+  teaching            TeachingAssignment[]
+  teacherCourses      TeacherCourse[]
+  timetableSlots      TimetableSlot[]
+  announcementTargets AnnouncementTarget[]
+  conversations       Conversation[]
+  attendanceSessions  AttendanceSession[]
+  meetings            Meeting[]
+
+  @@unique([orgId, path])
+  @@index([parentId])
+  @@map("org_units")
+}
+
+model UnitMember {
+  unitId     String     @map("unit_id") @db.Uuid
+  userId     String     @map("user_id") @db.Uuid
+  memberRole MemberRole @map("member_role")
+  createdAt  DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit OrgUnit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  user User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([unitId, userId])
+  @@index([userId])
+  @@map("unit_members")
+}
+
+model Subject {
+  id        String @id @default(uuid()) @db.Uuid
+  orgId     String @map("org_id") @db.Uuid
+  code      String
+  name      String
+  shortName String @map("short_name")
+
+  org                Organization         @relation(fields: [orgId], references: [id])
+  teaching           TeachingAssignment[]
+  teachers           TeacherSubject[]
+  timetableSlots     TimetableSlot[]
+  attendanceSessions AttendanceSession[]
+  meetings           Meeting[]
+
+  @@unique([orgId, code])
+  @@map("subjects")
+}
+
+/// A teacher's branches (courses). Sections can only be assigned inside these (admin-managed).
+model TeacherCourse {
+  teacherId String   @map("teacher_id") @db.Uuid
+  courseId  String   @map("course_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  teacher User    @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  course  OrgUnit @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@id([teacherId, courseId])
+  @@index([courseId])
+  @@map("teacher_courses")
+}
+
+/// Subjects a teacher can teach. Teaching assignments may only use these (admin-managed).
+model TeacherSubject {
+  teacherId String   @map("teacher_id") @db.Uuid
+  subjectId String   @map("subject_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  teacher User    @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@id([teacherId, subjectId])
+  @@index([subjectId])
+  @@map("teacher_subjects")
+}
+
+model TeachingAssignment {
+  id        String   @id @default(uuid()) @db.Uuid
+  teacherId String   @map("teacher_id") @db.Uuid
+  sectionId String   @map("section_id") @db.Uuid
+  subjectId String   @map("subject_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  teacher User    @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  section OrgUnit @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id])
+
+  @@unique([teacherId, sectionId, subjectId])
+  @@index([sectionId])
+  @@map("teaching_assignments")
+}
+
+model TimetableSlot {
+  id        String   @id @default(uuid()) @db.Uuid
+  sectionId String   @map("section_id") @db.Uuid
+  subjectId String   @map("subject_id") @db.Uuid
+  teacherId String   @map("teacher_id") @db.Uuid
+  /// ISO weekday 1 = Monday … 7 = Sunday
+  dayOfWeek Int      @map("day_of_week")
+  /// "HH:MM" local campus time
+  startTime String   @map("start_time")
+  endTime   String   @map("end_time")
+  mode      SlotMode @default(IN_PERSON)
+  roomName  String?  @map("room_name")
+
+  section OrgUnit @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  subject Subject @relation(fields: [subjectId], references: [id])
+  teacher User    @relation("SlotTeacher", fields: [teacherId], references: [id])
+
+  @@index([sectionId, dayOfWeek])
+  @@index([teacherId, dayOfWeek])
+  @@map("timetable_slots")
+}
+
+model RosterImport {
+  id          String       @id @default(uuid()) @db.Uuid
+  uploadedBy  String       @map("uploaded_by") @db.Uuid
+  fileName    String       @map("file_name")
+  status      ImportStatus @default(VALIDATED)
+  totals      Json         @default("{}")
+  /// parsed rows with per-row problems (kept until commit/undo)
+  rows        Json         @default("[]")
+  undo        Json?
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  committedAt DateTime?    @map("committed_at") @db.Timestamptz(6)
+  undoneAt    DateTime?    @map("undone_at") @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@map("roster_imports")
+}
+
+// ───────────────────────────── Chat ─────────────────────────────
+
+model Conversation {
+  id            String           @id @default(uuid()) @db.Uuid
+  type          ConversationType
+  unitId        String?          @map("unit_id") @db.Uuid
+  meetingId     String?          @unique @map("meeting_id") @db.Uuid
+  title         String?
+  shortTitle    String?          @map("short_title")
+  about         String?
+  readOnly      Boolean          @default(false) @map("read_only")
+  /// "smallerUserId:largerUserId" for DIRECT conversations (dedupe)
+  directKey     String?          @unique @map("direct_key")
+  createdById   String?          @map("created_by") @db.Uuid
+  lastSeq       BigInt           @default(0) @map("last_seq")
+  lastMessageAt DateTime?        @map("last_message_at") @db.Timestamptz(6)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  unit     OrgUnit?             @relation(fields: [unitId], references: [id])
+  meeting  Meeting?             @relation(fields: [meetingId], references: [id])
+  members  ConversationMember[]
+  messages Message[]
+
+  @@index([lastMessageAt])
+  @@index([unitId])
+  @@map("conversations")
+}
+
+model ConversationMember {
+  conversationId   String         @map("conversation_id") @db.Uuid
+  userId           String         @map("user_id") @db.Uuid
+  role             ConvMemberRole @default(MEMBER)
+  lastReadSeq      BigInt         @default(0) @map("last_read_seq")
+  lastDeliveredSeq BigInt         @default(0) @map("last_delivered_seq")
+  notifyMutedUntil DateTime?      @map("notify_muted_until") @db.Timestamptz(6)
+  postMutedUntil   DateTime?      @map("post_muted_until") @db.Timestamptz(6)
+  muteReason       String?        @map("mute_reason")
+  mutedById        String?        @map("muted_by") @db.Uuid
+  joinedAt         DateTime       @default(now()) @map("joined_at") @db.Timestamptz(6)
+  removedAt        DateTime?      @map("removed_at") @db.Timestamptz(6)
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id             String      @id @default(uuid()) @db.Uuid
+  conversationId String      @map("conversation_id") @db.Uuid
+  seq            BigInt
+  senderId       String?     @map("sender_id") @db.Uuid
+  clientMsgId    String?     @map("client_msg_id")
+  type           MessageType @default(TEXT)
+  body           String?
+  mediaId        String?     @map("media_id") @db.Uuid
+  replyToId      String?     @map("reply_to_id") @db.Uuid
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  editedAt       DateTime?   @map("edited_at") @db.Timestamptz(6)
+  deletedAt      DateTime?   @map("deleted_at") @db.Timestamptz(6)
+  removedById    String?     @map("removed_by") @db.Uuid
+
+  conversation Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User?           @relation("MessageSender", fields: [senderId], references: [id])
+  media        Media?          @relation(fields: [mediaId], references: [id])
+  replyTo      Message?        @relation("Reply", fields: [replyToId], references: [id])
+  replies      Message[]       @relation("Reply")
+  hides        MessageHide[]
+  reports      MessageReport[]
+
+  @@unique([conversationId, seq])
+  @@unique([senderId, clientMsgId])
+  @@index([mediaId])
+  @@map("messages")
+}
+
+model MessageHide {
+  userId    String @map("user_id") @db.Uuid
+  messageId String @map("message_id") @db.Uuid
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([userId, messageId])
+  @@map("message_hides")
+}
+
+model UserBlock {
+  userId        String   @map("user_id") @db.Uuid
+  blockedUserId String   @map("blocked_user_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([userId, blockedUserId])
+  @@map("user_blocks")
+}
+
+model MessageReport {
+  id         String       @id @default(uuid()) @db.Uuid
+  messageId  String       @map("message_id") @db.Uuid
+  reporterId String       @map("reporter_id") @db.Uuid
+  reason     ReportReason
+  details    String?
+  context    Json         @default("{}")
+  status     ReportStatus @default(OPEN)
+  handledBy  String?      @map("handled_by") @db.Uuid
+  handledAt  DateTime?    @map("handled_at") @db.Timestamptz(6)
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, reporterId])
+  @@index([status])
+  @@map("message_reports")
+}
+
+model Media {
+  id            String       @id @default(uuid()) @db.Uuid
+  ownerId       String       @map("owner_id") @db.Uuid
+  storageKey    String       @unique @map("storage_key")
+  fileName      String       @map("file_name")
+  mimeType      String       @map("mime_type")
+  sizeBytes     Int          @map("size_bytes")
+  purpose       MediaPurpose
+  status        MediaStatus  @default(UPLOADING)
+  blockedReason String?      @map("blocked_reason")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  messages    Message[]
+  attachments AnnouncementAttachment[]
+
+  @@index([ownerId])
+  @@map("media")
+}
+
+// ───────────────────────────── Announcements & notifications ─────────────────────────────
+
+model Announcement {
+  id             String    @id @default(uuid()) @db.Uuid
+  authorId       String    @map("author_id") @db.Uuid
+  senderLabel    String    @map("sender_label")
+  title          String
+  body           String
+  priority       Priority  @default(NORMAL)
+  requiresAck    Boolean   @default(false) @map("requires_ack")
+  dueAt          DateTime? @map("due_at") @db.Timestamptz(6)
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(6)
+  recipientCount Int       @default(0) @map("recipient_count")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  editedAt       DateTime? @map("edited_at") @db.Timestamptz(6)
+  lastRemindedAt DateTime? @map("last_reminded_at") @db.Timestamptz(6)
+
+  author      User                     @relation(fields: [authorId], references: [id])
+  targets     AnnouncementTarget[]
+  recipients  AnnouncementRecipient[]
+  attachments AnnouncementAttachment[]
+  reads       AnnouncementRead[]
+  acks        AnnouncementAck[]
+
+  @@index([createdAt])
+  @@index([authorId])
+  @@map("announcements")
+}
+
+model AnnouncementTarget {
+  announcementId String @map("announcement_id") @db.Uuid
+  unitId         String @map("unit_id") @db.Uuid
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  unit         OrgUnit      @relation(fields: [unitId], references: [id])
+
+  @@id([announcementId, unitId])
+  @@index([unitId])
+  @@map("announcement_targets")
+}
+
+/// Who the notice was delivered to at post time. Stats denominators, reminders and the
+/// non-ack list use this fixed set, so roster changes after posting never move the numbers.
+/// (The feed itself still fans out on read, so late joiners can see older notices.)
+model AnnouncementRecipient {
+  announcementId String  @map("announcement_id") @db.Uuid
+  userId         String  @map("user_id") @db.Uuid
+  sectionId      String? @map("section_id") @db.Uuid
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@id([announcementId, userId])
+  @@index([userId])
+  @@map("announcement_recipients")
+}
+
+model AnnouncementAttachment {
+  announcementId String @map("announcement_id") @db.Uuid
+  mediaId        String @map("media_id") @db.Uuid
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  media        Media        @relation(fields: [mediaId], references: [id])
+
+  @@id([announcementId, mediaId])
+  @@map("announcement_attachments")
+}
+
+model AnnouncementRead {
+  announcementId String   @map("announcement_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  readAt         DateTime @default(now()) @map("read_at") @db.Timestamptz(6)
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@id([announcementId, userId])
+  @@index([userId])
+  @@map("announcement_reads")
+}
+
+model AnnouncementAck {
+  announcementId String   @map("announcement_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  ackAt          DateTime @default(now()) @map("ack_at") @db.Timestamptz(6)
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@id([announcementId, userId])
+  @@index([userId])
+  @@map("announcement_acks")
+}
+
+model Notification {
+  id        String               @id @default(uuid()) @db.Uuid
+  userId    String               @map("user_id") @db.Uuid
+  category  NotificationCategory
+  title     String
+  body      String
+  link      String?
+  data      Json                 @default("{}")
+  readAt    DateTime?            @map("read_at") @db.Timestamptz(6)
+  createdAt DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+// ───────────────────────────── Attendance ─────────────────────────────
+
+model AttendanceSession {
+  id           String         @id @default(uuid()) @db.Uuid
+  sectionId    String         @map("section_id") @db.Uuid
+  subjectId    String         @map("subject_id") @db.Uuid
+  teacherId    String         @map("teacher_id") @db.Uuid
+  mode         AttendanceMode
+  /// one attendance session per meeting (NULL for roll call / CSV import)
+  meetingId    String?        @unique @map("meeting_id") @db.Uuid
+  /// when the class took place (roll call / import: chosen by the teacher)
+  opensAt      DateTime       @map("opens_at") @db.Timestamptz(6)
+  closesAt     DateTime       @map("closes_at") @db.Timestamptz(6)
+  closedAt     DateTime?      @map("closed_at") @db.Timestamptz(6)
+  status       SessionStatus  @default(REVIEW)
+  finalizedAt  DateTime?      @map("finalized_at") @db.Timestamptz(6)
+  finalizedBy  String?        @map("finalized_by") @db.Uuid
+  unlockedBy   String?        @map("unlocked_by") @db.Uuid
+  unlockReason String?        @map("unlock_reason")
+  /// snapshot of the policy values used for decisions (meeting rules), and the CSV file name for imports
+  policy       Json           @default("{}")
+  rosterCount  Int            @default(0) @map("roster_count")
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  section OrgUnit            @relation(fields: [sectionId], references: [id])
+  subject Subject            @relation(fields: [subjectId], references: [id])
+  teacher User               @relation("SessionTeacher", fields: [teacherId], references: [id])
+  meeting Meeting?           @relation(fields: [meetingId], references: [id])
+  records AttendanceRecord[]
+  appeals AttendanceAppeal[]
+  checks  PresenceCheck[]
+
+  @@index([sectionId, opensAt])
+  @@index([teacherId, opensAt])
+  @@index([status, closesAt])
+  @@map("attendance_sessions")
+}
+
+model AttendanceRecord {
+  sessionId     String              @map("session_id") @db.Uuid
+  studentId     String              @map("student_id") @db.Uuid
+  status        RecordStatus        @default(NOT_MARKED)
+  decidedBy     DecidedBy           @default(SYSTEM) @map("decided_by")
+  reasonCodes   String[]            @default([]) @map("reason_codes")
+  note          String?
+  joinAt        DateTime?           @map("join_at") @db.Timestamptz(6)
+  leaveAt       DateTime?           @map("leave_at") @db.Timestamptz(6)
+  totalMinutes  Float?              @map("total_minutes")
+  presenceCheck PresenceCheckResult @default(NOT_ASKED) @map("presence_check")
+  isGuest       Boolean             @default(false) @map("is_guest")
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  updatedBy     String?             @map("updated_by") @db.Uuid
+
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student User              @relation("RecordStudent", fields: [studentId], references: [id])
+
+  @@id([sessionId, studentId])
+  @@index([studentId])
+  @@map("attendance_records")
+}
+
+model AttendanceAppeal {
+  id           String       @id @default(uuid()) @db.Uuid
+  sessionId    String       @map("session_id") @db.Uuid
+  studentId    String       @map("student_id") @db.Uuid
+  reasonCode   String       @map("reason_code")
+  reason       String
+  status       AppealStatus @default(OPEN)
+  teacherReply String?      @map("teacher_reply")
+  decidedBy    String?      @map("decided_by") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt    DateTime?    @map("decided_at") @db.Timestamptz(6)
+
+  session AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  student User              @relation("AppealStudent", fields: [studentId], references: [id])
+
+  // raw SQL: UNIQUE (session_id, student_id) WHERE status = 'OPEN'
+  @@index([status])
+  @@map("attendance_appeals")
+}
+
+// ───────────────────────────── Meetings ─────────────────────────────
+
+model Meeting {
+  id                   String        @id @default(uuid()) @db.Uuid
+  hostId               String        @map("host_id") @db.Uuid
+  unitId               String?       @map("unit_id") @db.Uuid
+  subjectId            String?       @map("subject_id") @db.Uuid
+  title                String
+  access               MeetingAccess
+  canvasMode           CanvasMode    @default(DRAW_ALL_EDIT_OWN) @map("canvas_mode")
+  status               MeetingStatus @default(SCHEDULED)
+  mediaRoomName        String        @unique @map("media_room_name")
+  startsAt             DateTime      @map("starts_at") @db.Timestamptz(6)
+  durationMin          Int           @default(60) @map("duration_min")
+  startedAt            DateTime?     @map("started_at") @db.Timestamptz(6)
+  endedAt              DateTime?     @map("ended_at") @db.Timestamptz(6)
+  camerasOffAtJoin     Boolean       @default(true) @map("cameras_off_at_join")
+  presenceCheckDefault Boolean       @default(true) @map("presence_check_default")
+  postPackToChat       Boolean       @default(true) @map("post_pack_to_chat")
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  host               User                   @relation("MeetingHost", fields: [hostId], references: [id])
+  unit               OrgUnit?               @relation(fields: [unitId], references: [id])
+  subject            Subject?               @relation(fields: [subjectId], references: [id])
+  invites            MeetingInvite[]
+  bans               MeetingBan[]
+  reminders          MeetingReminder[]
+  presenceEvents     MeetingPresenceEvent[]
+  checks             PresenceCheck[]
+  board              CanvasBoard?
+  conversation       Conversation?
+  attendanceSessions AttendanceSession[]
+
+  @@index([unitId, startsAt])
+  @@index([hostId])
+  @@map("meetings")
+}
+
+model MeetingInvite {
+  meetingId String @map("meeting_id") @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, userId])
+  @@map("meeting_invites")
+}
+
+/// "Remind me" on an upcoming meeting (push ~10 min before it starts).
+model MeetingReminder {
+  meetingId String   @map("meeting_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, userId])
+  @@index([userId])
+  @@map("meeting_reminders")
+}
+
+model MeetingBan {
+  meetingId String   @map("meeting_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  byId      String   @map("by") @db.Uuid
+  at        DateTime @default(now()) @db.Timestamptz(6)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, userId])
+  @@map("meeting_bans")
+}
+
+model MeetingPresenceEvent {
+  id            String            @id @default(uuid()) @db.Uuid
+  meetingId     String            @map("meeting_id") @db.Uuid
+  userId        String            @map("user_id") @db.Uuid
+  event         PresenceEventType
+  at            DateTime          @db.Timestamptz(6)
+  sourceEventId String?           @unique @map("source_event_id")
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@index([meetingId, userId, at])
+  @@map("meeting_presence_events")
+}
+
+model PresenceCheck {
+  id         String    @id @default(uuid()) @db.Uuid
+  meetingId  String    @map("meeting_id") @db.Uuid
+  sessionId  String    @map("session_id") @db.Uuid
+  runNo      Int       @default(1) @map("run_no")
+  withCheck  Boolean   @default(true) @map("with_check")
+  answerS    Int       @map("answer_s")
+  startedAt  DateTime  @map("started_at") @db.Timestamptz(6)
+  deadlineAt DateTime  @map("deadline_at") @db.Timestamptz(6)
+  decidedAt  DateTime? @map("decided_at") @db.Timestamptz(6)
+  /// { connected: string[], reconnecting: string[] }
+  snapshot   Json      @default("{}")
+
+  meeting   Meeting            @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  session   AttendanceSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  responses PresenceResponse[]
+
+  @@index([meetingId])
+  @@map("presence_checks")
+}
+
+model PresenceResponse {
+  checkId    String   @map("check_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  answeredAt DateTime @map("answered_at") @db.Timestamptz(6)
+  latencyMs  Int      @map("latency_ms")
+
+  check PresenceCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+
+  @@id([checkId, userId])
+  @@map("presence_responses")
+}
+
+// ───────────────────────────── Canvas ─────────────────────────────
+
+model CanvasBoard {
+  id          String     @id @default(uuid()) @db.Uuid
+  meetingId   String     @unique @map("meeting_id") @db.Uuid
+  mode        CanvasMode @default(DRAW_ALL_EDIT_OWN)
+  lastSeq     Int        @default(0) @map("last_seq")
+  snapshotKey String?    @map("snapshot_key")
+  snapshotSeq Int?       @map("snapshot_seq")
+  createdAt   DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  meeting   Meeting             @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  elements  CanvasElement[]
+  changes   CanvasChange[]
+  blocked   CanvasBlockedUser[]
+  snapshots CanvasSnapshot[]
+
+  @@map("canvas_boards")
+}
+
+model CanvasElement {
+  boardId      String   @map("board_id") @db.Uuid
+  elementId    String   @map("element_id")
+  ownerId      String   @map("owner_id") @db.Uuid
+  type         String
+  version      Int
+  data         Json
+  isDeleted    Boolean  @default(false) @map("is_deleted")
+  deletedBy    String?  @map("deleted_by") @db.Uuid
+  updatedBy    String   @map("updated_by") @db.Uuid
+  blockedTries Int      @default(0) @map("blocked_tries")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  board CanvasBoard @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@id([boardId, elementId])
+  @@map("canvas_elements")
+}
+
+model CanvasChange {
+  boardId   String       @map("board_id") @db.Uuid
+  seq       Int
+  elementId String?      @map("element_id")
+  actorId   String       @map("actor_id") @db.Uuid
+  action    CanvasAction
+  version   Int?
+  reason    String?
+  data      Json?
+  at        DateTime     @db.Timestamptz(6)
+
+  board CanvasBoard @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@id([boardId, seq])
+  @@index([boardId, actorId])
+  @@map("canvas_changes")
+}
+
+model CanvasBlockedUser {
+  boardId   String   @map("board_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  blockedBy String   @map("blocked_by") @db.Uuid
+  at        DateTime @default(now()) @db.Timestamptz(6)
+
+  board CanvasBoard @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@id([boardId, userId])
+  @@map("canvas_blocked_users")
+}
+
+model CanvasSnapshot {
+  id         String       @id @default(uuid()) @db.Uuid
+  boardId    String       @map("board_id") @db.Uuid
+  seq        Int
+  kind       SnapshotKind
+  storageKey String       @map("storage_key")
+  createdBy  String?      @map("created_by") @db.Uuid
+  at         DateTime     @default(now()) @db.Timestamptz(6)
+
+  board CanvasBoard @relation(fields: [boardId], references: [id], onDelete: Cascade)
+
+  @@index([boardId, seq])
+  @@map("canvas_snapshots")
+}
+
+// ───────────────────────────── Admin & platform ─────────────────────────────
+
+model PolicyVersion {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  version   Int
+  data      Json
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  org Organization @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, version])
+  @@map("policy_versions")
+}
+
+model FeatureFlag {
+  key       String   @id
+  enabled   Boolean  @default(true)
+  updatedBy String?  @map("updated_by") @db.Uuid
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("feature_flags")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  /// one human line shown in the audit log ("230111548 review → absent")
+  summary    String?
+  before     Json?
+  after      Json?
+  note       String?
+  ip         String?
+  at         DateTime @default(now()) @db.Timestamptz(6)
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([at(sort: Desc)])
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([action])
+  @@map("audit_logs")
+}
+
+model BackupRun {
+  id         String     @id @default(uuid()) @db.Uuid
+  kind       BackupKind
+  status     String
+  sizeBytes  BigInt?    @map("size_bytes")
+  location   String?
+  startedAt  DateTime   @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime?  @map("finished_at") @db.Timestamptz(6)
+  note       String?
+
+  @@map("backup_runs")
+}

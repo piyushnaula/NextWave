@@ -1,0 +1,9 @@
+{
+  "name": "NextWave · GEHU",
+  "short_name": "NextWave",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f2ea",
+  "theme_color": "#15161c",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

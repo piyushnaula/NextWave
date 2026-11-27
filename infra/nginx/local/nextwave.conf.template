@@ -1,0 +1,57 @@
+# Local (http://localhost:8080) variant of nextwave.conf.template for infra/compose.local.yml.
+# No TLS and no HSTS (HSTS on localhost would break every other local project on http).
+# Files (localhost:9000) and LiveKit (localhost:7880) are reached directly, not through Nginx.
+
+map $http_upgrade $connection_upgrade {
+  default upgrade;
+  '' close;
+}
+
+server_tokens off;
+
+upstream nw_api {
+  server api:3000;
+  keepalive 16;
+}
+
+server {
+  listen 80 default_server;
+  server_name _;
+  root /usr/share/nginx/html;
+  client_max_body_size 3m;
+
+  set $nw_csp "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://localhost:9000; media-src 'self' blob: http://localhost:9000; font-src 'self' data:; connect-src 'self' http://localhost:9000 ws://localhost:7880 http://localhost:7880; worker-src 'self' blob:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+
+  location /api/ {
+    include /etc/nginx/snippets/proxy.conf;
+    proxy_set_header Connection "";
+    proxy_read_timeout 60s;
+    proxy_pass http://nw_api;
+  }
+
+  location = /api/v1/webhooks/livekit {
+    return 404;
+  }
+
+  location /socket.io/ {
+    include /etc/nginx/snippets/proxy.conf;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 75s;
+    proxy_pass http://nw_api;
+  }
+
+  location = /metrics {
+    return 404;
+  }
+
+  location / {
+    add_header Content-Security-Policy $nw_csp always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(self), microphone=(self), display-capture=(self)" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Cache-Control "no-cache" always;
+    try_files $uri /index.html;
+  }
+}

@@ -1,0 +1,156 @@
+# NextWave, whole stack in Docker on localhost (plain HTTP, no domains or certificates).
+# Same images as compose.prod.yml; Nginx uses infra/nginx/local instead of the TLS config.
+#   docker compose -f infra/compose.local.yml --env-file infra/.env.local up -d --build
+#   docker compose -f infra/compose.local.yml --env-file infra/.env.local run --rm migrate npx tsx prisma/seed.ts
+# Web app http://localhost:8080 · Mailpit (OTP emails) http://localhost:8025
+# Own project name so it never touches the dev volumes of infra/docker-compose.yml.
+name: nextwave-local
+
+x-app-env: &app-env
+  # production mode: the runtime image has prod deps only. Browsers accept Secure cookies on http://localhost.
+  NODE_ENV: production
+  API_PORT: 3000
+  WEB_ORIGIN: http://localhost:8080
+  DATABASE_URL: postgresql://nextwave:${POSTGRES_PASSWORD}@postgres:5432/nextwave?schema=public
+  REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+  JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+  JWT_ACCESS_TTL_SECONDS: 900
+  OTP_PEPPER: ${OTP_PEPPER}
+  COOKIE_SECURE: 'true'
+  S3_ENDPOINT: http://s3:8333
+  # Presigned URLs are opened by the browser, so they must point at the published port.
+  S3_PUBLIC_ENDPOINT: http://localhost:9000
+  S3_REGION: us-east-1
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+  S3_SECRET_KEY: ${S3_SECRET_KEY}
+  S3_BUCKET: nextwave
+  S3_FORCE_PATH_STYLE: 'true'
+  BACKUP_S3_BUCKET: nextwave-backups
+  SMTP_HOST: mailpit
+  SMTP_PORT: 1025
+  SMTP_SECURE: 'false'
+  MAIL_FROM: 'NextWave <no-reply@nextwave.local>'
+  LIVEKIT_URL: ws://localhost:7880
+  LIVEKIT_HTTP_URL: http://livekit:7880
+  LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+  LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nextwave
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: nextwave
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nextwave']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes', '--requirepass', '${REDIS_PASSWORD}', '--maxmemory-policy', 'noeviction']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  s3:
+    image: chrislusf/seaweedfs:4.48
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - >-
+        test -n "$$S3_ACCESS_KEY" && test -n "$$S3_SECRET_KEY" &&
+        printf '{"identities":[{"name":"nextwave","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","List","Tagging","Write"]}]}' "$$S3_ACCESS_KEY" "$$S3_SECRET_KEY" > /tmp/s3.json &&
+        exec weed server -dir=/data -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=512 -volume.max=0
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+    ports: ['9000:8333']
+    volumes: [s3data:/data]
+
+  mailpit:
+    image: axllent/mailpit:v1.24
+    ports: ['8025:8025']
+
+  livekit:
+    image: livekit/livekit-server:v1.13.9
+    command: ['--node-ip', '127.0.0.1']
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+        keys:
+          ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://api:3000/api/v1/webhooks/livekit
+        room:
+          empty_timeout: 300
+    ports:
+      - '7880:7880'
+      - '7881:7881'
+      - '7882:7882/udp'
+
+  # Applies migrations once; also the image to run the seed in (it has tsx and the sources).
+  migrate:
+    build: { context: .., dockerfile: apps/api/Dockerfile, target: build }
+    image: nextwave-api-build
+    working_dir: /app/apps/api
+    command: ['npx', 'prisma', 'migrate', 'deploy']
+    environment: *app-env
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: 'no'
+
+  api:
+    build: { context: .., dockerfile: apps/api/Dockerfile }
+    image: nextwave-api
+    restart: unless-stopped
+    environment: *app-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/api/v1/health/ready >/dev/null || exit 1']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  worker:
+    image: nextwave-api
+    restart: unless-stopped
+    command: ['node', 'dist/main.worker.js']
+    environment: *app-env
+    depends_on:
+      api: { condition: service_healthy }
+
+  web:
+    build:
+      context: ..
+      dockerfile: infra/nginx/Dockerfile
+      args: { VITE_DEMO: '1' }
+    image: nextwave-web-local
+    restart: unless-stopped
+    ports: ['8080:80']
+    volumes:
+      # Replaces the TLS/domain template baked into the image.
+      - ./nginx/local:/etc/nginx/templates:ro
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:

@@ -1,0 +1,57 @@
+/* "Paper & Ink" design tokens — values taken from the NextWave UI/UX export. */
+:root {
+  --paper: #f4f2ea;
+  --surface: #fffefb;
+  --ink: #15161c;
+  --ink-2: #3f3e39;
+  --muted: #6f6c62;
+  --lime: #ddf75b;
+  --lime-soft: #f1fcc0;
+  --sand: #ebe8dc;
+  --coral: #ff5b3a;
+  --danger: #c63b20;
+  --danger-bg: #fff0ec;
+  --danger-line: rgba(255, 91, 58, 0.5);
+  --warn: #8a5a00;
+  --warn-bg: #fff5dc;
+  --warn-line: #f3d48a;
+  --ok: #0b6e53;
+  --ok-bg: #e3f6ef;
+  --ok-line: #a9e1cd;
+  --live: #0f9d77;
+  --blue: #3d44f0;
+  --blue-ink: #2b31b8;
+  --blue-bg: #eef0ff;
+  --line: rgba(21, 22, 28, 0.12);
+  --tint: rgba(21, 22, 28, 0.05);
+
+  --font-display: 'Fraunces Variable', Fraunces, Georgia, serif;
+  --font-body: 'Inter Variable', Inter, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', Consolas, monospace;
+  --font-hand: Caveat, 'Comic Sans MS', cursive;
+
+  /* Small text sizes with a readable minimum. They scale with the root size (html in nw.css)
+     but never drop below the px floor; max() only raises, so larger browser fonts still apply.
+     Floors keep the steps in order: 2xs < xs < sm < 0.875rem. */
+  --fs-2xs: max(0.6875rem, 10.5px); /* labels, timestamps (11px design); 10.5px is the readable minimum */
+  --fs-xs: max(0.75rem, 10.75px); /* meta text (12px design) */
+  --fs-sm: max(0.8125rem, 11px); /* secondary text (13px design); stays below 0.875rem body text */
+
+  /* Headings shared by every app page (auth screens keep their own). */
+  --fs-title: clamp(1.625rem, 4vw, 2.25rem); /* page h1 */
+  --fs-section-title: 1.375rem; /* panel heading, empty-state heading */
+  --fs-dialog-title: 1.5rem; /* every dialog and modal */
+  --fs-card-title: 1.25rem; /* title inside a card or row */
+  --fs-stat: 2rem; /* big numbers in stat tiles and summary cards */
+
+  /* One height scale for every control, so buttons, inputs, dropdowns, toggle groups and
+     tabs line up when they sit in the same row. */
+  --ctl: 40px; /* default: buttons, inputs, selects, toggle groups, tabs */
+  --ctl-sm: 32px; /* inside cards and toolbars */
+  --ctl-xs: 26px; /* row actions in dense tables and lists */
+  --ctl-lg: 44px; /* the one main action of a form (Save, Post) */
+
+  --shadow: 4px 4px 0 var(--ink);
+  --shadow-lg: 8px 8px 0 var(--ink);
+  --radius-card: 18px;
+}

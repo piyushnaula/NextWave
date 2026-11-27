@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "nextwave-dev",
+      "credentials": [{ "accessKey": "nextwave", "secretKey": "nextwave_dev_secret" }],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

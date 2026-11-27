@@ -1,0 +1,62 @@
+# Local development infrastructure. API, worker and web run on the host (npm run dev).
+# Credentials here are dev-only and match .env.example.
+name: nextwave
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nextwave
+      POSTGRES_PASSWORD: nextwave_dev
+      POSTGRES_DB: nextwave
+    ports: ['5432:5432']
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U nextwave']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--appendonly', 'yes']
+    ports: ['6379:6379']
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # S3-compatible object storage (SeaweedFS; MinIO no longer ships images). Bucket is created by the API on boot.
+  # Files stay private and are served through short-lived presigned URLs only.
+  s3:
+    image: chrislusf/seaweedfs:4.48
+    command: ['server', '-dir=/data', '-s3', '-s3.port=8333', '-s3.config=/etc/seaweedfs/s3.json', '-master.volumeSizeLimitMB=512', '-volume.max=0']
+    ports: ['9000:8333']
+    volumes:
+      - s3data:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+
+  mailpit:
+    image: axllent/mailpit:v1.24
+    ports: ['1025:1025', '8025:8025']
+
+  livekit:
+    image: livekit/livekit-server:v1.13.9
+    command: ['--config', '/etc/livekit.yaml', '--node-ip', '127.0.0.1']
+    ports:
+      - '7880:7880'
+      - '7881:7881'
+      - '7882:7882/udp'
+    volumes:
+      - ./livekit/livekit.yaml:/etc/livekit.yaml:ro
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
