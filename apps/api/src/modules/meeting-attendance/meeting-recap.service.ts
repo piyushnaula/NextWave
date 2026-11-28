@@ -46,7 +46,7 @@ export class MeetingRecapService {
     if (
       user.role === 'HEAD' &&
       m.unitId &&
-      (await this.org.canManageSection(user.id, 'HEAD', m.unitId))
+      (await this.org.isHeadOfSection(user.id, user.role, m.unitId))
     )
       return true;
     // Same audience as the class itself (removed people are refused).

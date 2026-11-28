@@ -6,6 +6,7 @@ import { useOverlay } from '../../components/overlay';
 import { ErrorBox, Spinner } from '../../components/ui';
 import { api, ApiError, downloadFile } from '../../lib/api';
 import { useRecap } from './attendanceApi';
+import { replayBounds } from './replayBounds';
 
 const RecapReplay = lazy(() => import('../canvas/RecapReplay'));
 const TICK_MS = 900;
@@ -19,11 +20,11 @@ export function MeetingRecapPage() {
   const qc = useQueryClient();
   const q = useRecap(id);
   const r = q.data;
-  const last = r ? r.replay.steps.length - 1 : 0;
   const [step, setStep] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 4>(1);
-  const at = step ?? last;
+  // Clamped: a class with an empty board has no steps (it used to show "-1 / -1").
+  const { last, at, empty, canPlay } = replayBounds(r?.replay.steps.length ?? 0, step);
 
   // Autoplay stops at the end (the design looped forever; stopping lets people read the final board).
   useEffect(() => {
@@ -230,7 +231,7 @@ export function MeetingRecapPage() {
               type="button"
               className="btn btn-p btn-sm"
               style={{ width: 92 }}
-              disabled={last === 0}
+              disabled={!canPlay}
               onClick={() => {
                 if (!playing && at >= last) setStep(0);
                 setPlaying((p) => !p);
@@ -243,6 +244,7 @@ export function MeetingRecapPage() {
               min={0}
               max={last}
               value={at}
+              disabled={empty}
               aria-label="Replay position"
               onChange={(e) => {
                 setStep(Number(e.target.value));

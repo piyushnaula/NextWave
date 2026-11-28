@@ -119,8 +119,12 @@ export function PendingPage() {
             type="button"
             className="btn btn-g"
             onClick={async () => {
-              await logout();
-              navigate('/login');
+              try {
+                await logout();
+                navigate('/login');
+              } catch (err) {
+                toast((err as Error).message, 'bad');
+              }
             }}
           >
             Sign out
@@ -236,6 +240,9 @@ export function AccessOverviewPage() {
         </StateCard>
         <StateCard tag="Check needed" tone="warn" title="Your enrollment ID does not match.">
           <P>The ID in your email differs from the roster. Chat and announcements work; teachers still mark your attendance by roll call.</P>
+        </StateCard>
+        <StateCard tag="Faculty & staff" title="Your account comes from the Admin Office.">
+          <P>Staff do not sign up. The Admin Office creates your account and gives you a temporary password; you choose your own at first sign-in. Lost or expired? Ask them for a new one.</P>
         </StateCard>
         <StateCard tag="Not allowed in" tone="bad" title="This class is for another section.">
           <P>Meetings are open only to their section, course or invited people. Ask the host to invite you.</P>

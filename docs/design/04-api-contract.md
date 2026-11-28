@@ -50,10 +50,13 @@ Status codes: 400 validation, 401 no/expired token, 403 role/scope, 404 not foun
 | POST | `/admin/roster/validate` | multipart CSV → importId + totals + problem rows |
 | POST | `/admin/roster/:importId/commit` | job; progress via socket `roster:progress` |
 | POST | `/admin/roster/:importId/undo` · GET `/admin/roster/imports` · GET `/admin/roster/:importId/skipped.csv` | |
-| GET | `/admin/approvals` · POST `/admin/approvals/:userId` {decision, role, sectionId} | pending queue |
+| GET | `/admin/approvals` · POST `/admin/approvals/:userId` {decision, sectionId} | pending queue; approves **students only** (design 09) |
+| POST | `/admin/staff` {name, role: FACULTY\|HEAD\|ADMIN, email?, courseId?} | creates a staff account; returns `{id, email, temporaryPassword, expiresAt}` once (`no-store`); audited `user.staff.create` |
+| POST | `/admin/users/:id/temp-password` | staff only: new temporary password, signs out everywhere; audited `user.temp_password` |
+| POST | `/auth/password/initial` {currentPassword, newPassword} | temporary → permanent password; returns a fresh `{accessToken, user}`. Until then every other route answers 403 `PASSWORD_CHANGE_REQUIRED` |
 | GET | `/admin/stats` | console tiles: users, students, pending, mismatches, sections, courses, `liveMeetings` ("Live now", M11), online |
 | GET | `/admin/users?q=&role=&status=` · GET `/admin/users/:id` | list + detail (sessions, attendance summary, audit; devices removed in M11) |
-| PATCH | `/admin/users/:id` | role / block / unblock (reason) — audited |
+| PATCH | `/admin/users/:id` | role (inside staff only; student ↔ staff is 422 `ROLE_CATEGORY_LOCKED`) / section — audited |
 | POST | `/admin/users/:id/logout-all` | (M11: admin device routes and `/admin/devices/shared` removed) |
 | GET/POST | `/admin/flags`, `/admin/flags/:id/resolve` | ID mismatch, disputes |
 | GET/PUT | `/admin/policies` · POST `/admin/policies/test-email` | versioned |
@@ -165,3 +168,12 @@ Rooms: `user:{id}`, `conv:{id}`, `section:{id}`, `att:{sessionId}` (teacher), `m
 | host: `canvas:mode {meetingId, mode}` · `canvas:block` / `canvas:unblock {meetingId, userId}` · `canvas:clear` · `canvas:undo_clear` · `canvas:restore {meetingId, elementIds[≤500]}` | `canvas:mode {meetingId, mode, seq}` (board **and** meeting room) · `canvas:blocked {meetingId, userId, blocked, seq}` · `canvas:clear {meetingId, seq, count}` · `canvas:undo_clear {meetingId, seq, count}` · element changes as `canvas:update` with `action` `CLEAR` / `UNDO_CLEAR` / `RESTORE` · `meeting:ended` when the board closes |
 
 Every socket payload is Zod-validated and permission-checked server-side; failures return an ack `{ok:false, error}`.
+
+## Changes after the 27 Nov 2026 review
+- `POST /auth/signup/start` and `/auth/password-reset/start` return `{ ok, flowId }`. `POST /auth/signup/verify` and `/auth/password-reset/verify` take `{ email, code, flowId }`; a code with another flow's id is refused (`OTP_INVALID`).
+- `POST /attendance/roll-calls` accepts `requestId` (UUID). The same id from the same teacher returns the session already saved.
+- `PATCH /admin/users/:id` with `courseId` replaces a head's course; a role change ends the person's sessions.
+- `POST /admin/users/:id/block` is refused (422) for a pending sign-up.
+- `POST /attendance/sessions/:id/finalize` returns 409 while any record is `NOT_MARKED`.
+- Keyset `cursor` values that do not decode return 400.
+

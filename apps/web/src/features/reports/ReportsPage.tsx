@@ -4,11 +4,11 @@ import { useMe } from '../../app/auth';
 import { useOverlay } from '../../components/overlay';
 import { Badge, ErrorBox, PageHeader, ShowMoreBar, Spinner, StatTile } from '../../components/ui';
 import { downloadFile } from '../../lib/api';
-import { CourseFilters, useCourseReport, useMessageStudent, useWarn } from './reportsApi';
+import { mergeBelowPages } from './belowPaging';
+import { CourseFilters, useCourseReportPages, useMessageStudent, useWarn } from './reportsApi';
 import { WeeklyChart } from './WeeklyChart';
 import { stackTable } from '../../lib/stackTable';
 
-const PAGE = 20;
 /** Rows revealed per click; the next server page is fetched when the loaded ones run out. */
 const STEP = 10;
 const SECTIONS_STEP = 8;
@@ -19,29 +19,19 @@ export function ReportsPage() {
   const { toast, confirm } = useOverlay();
   const [f, setF] = useState<CourseFilters>({});
   const [limitDraft, setLimitDraft] = useState<number | null>(null);
-  const [pages, setPages] = useState(1);
   const [shown, setShown] = useState(STEP);
   const [sectionsShown, setSectionsShown] = useState(SECTIONS_STEP);
-  const q = useCourseReport({ ...f, offset: 0 });
-  const more = useCourseReport({ ...f, offset: PAGE * (pages - 1) });
-  const [extra, setExtra] = useState<NonNullable<typeof q.data>['belowList']>([]);
+  // One infinite query: page 0 is the report, later pages only extend the below list. Each
+  // offset is fetched once and the pages are keyed by the filters, so nothing is appended twice.
+  const q = useCourseReportPages(f);
   const warn = useWarn();
   const message = useMessageStudent();
 
-  // Filters change → start the below list again.
+  // Filters change → start the below list again (the query key changes with them).
   useEffect(() => {
-    setPages(1);
-    setExtra([]);
     setShown(STEP);
     setSectionsShown(SECTIONS_STEP);
   }, [f]);
-  useEffect(() => {
-    if (pages > 1 && more.data)
-      setExtra((prev) => [
-        ...prev,
-        ...more.data!.belowList.filter((b) => !prev.some((p) => p.studentId === b.studentId)),
-      ]);
-  }, [more.data, pages]);
   // The slider updates the label at once and the data shortly after the thumb settles.
   useEffect(() => {
     if (limitDraft == null) return;
@@ -50,13 +40,23 @@ export function ReportsPage() {
   }, [limitDraft]);
 
   if (q.isLoading && !q.data) return <Spinner />;
-  if (q.error || !q.data) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
-  const r = q.data;
+  const r = q.data?.pages[0];
+  if (!q.data || !r) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
   const limit = limitDraft ?? r.limit;
-  const list = [...r.belowList, ...extra];
+  const list = mergeBelowPages(q.data.pages);
   const visible = list.slice(0, shown);
+  // Rows of the previous selection are on screen while the new one loads: no paging, no actions.
+  const stale = q.isPlaceholderData;
   const showMore = () => {
-    if (shown + STEP > list.length && list.length < r.belowTotal) setPages((p) => p + 1);
+    if (stale || q.isFetchingNextPage) return;
+    if (shown + STEP > list.length && q.hasNextPage) {
+      // Reveal the rows only once they have arrived, so the count never runs ahead of the list.
+      void q.fetchNextPage().then((res) => {
+        if (res.isError) toast('Could not load more students. Try again.', 'bad');
+        else setShown((n) => n + STEP);
+      });
+      return;
+    }
     setShown((n) => n + STEP);
   };
   const isHeadish = me.role === 'HEAD' || me.role === 'ADMIN';
@@ -323,7 +323,7 @@ export function ReportsPage() {
             <button
               type="button"
               className="btn btn-g btn-sm"
-              disabled={!r.belowTotal || warn.isPending || !r.scope.canWarn}
+              disabled={!r.belowTotal || warn.isPending || !r.scope.canWarn || stale}
               title={r.scope.kind === 'MINE' ? 'Warn your students from My sections' : !r.scope.canWarn ? 'Pick a year or section of your own branch to warn its students' : undefined}
               onClick={async () => {
                 const ok = await confirm({
@@ -383,7 +383,11 @@ export function ReportsPage() {
                       type="button"
                       className="btn btn-g btn-xs"
                       disabled={message.isPending}
-                      onClick={() => message.mutate(b.studentId)}
+                      onClick={() =>
+                        message.mutate(b.studentId, {
+                          onError: (e) => toast((e as Error).message, 'bad'),
+                        })
+                      }
                       aria-label={`Message ${b.name}`}
                     >
                       Message
@@ -396,13 +400,15 @@ export function ReportsPage() {
           {list.length > 0 && (
             <ShowMoreBar
               shown={visible.length}
-              total={r.belowTotal}
+              // Once the last page is in, the loaded list is the truth (the total can drift
+              // between requests); otherwise the button would offer rows that do not exist.
+              total={q.hasNextPage ? Math.max(r.belowTotal, list.length) : list.length}
               noun="students"
               note=" · open appeals are not counted yet"
               step={STEP}
               onLess={() => setShown(STEP)}
               onMore={showMore}
-              busy={more.isFetching && shown > list.length}
+              busy={q.isFetchingNextPage || stale}
             />
           )}
         </section>

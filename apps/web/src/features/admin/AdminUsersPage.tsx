@@ -9,7 +9,7 @@ export function AdminUsersPage() {
       <PageHeader
         before="All "
         highlight="users"
-        subtitle="Search by name, email or enrollment ID. Open a person to change their role or section."
+        subtitle="Search by name, email or enrollment ID. Open a student to change their section, or a staff member to change their role. Add faculty and staff with “Add staff”."
         actions={
           <Link to="/admin?tab=pending" className="btn btn-g">
             Pending approvals

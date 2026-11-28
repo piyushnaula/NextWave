@@ -13,3 +13,10 @@
 docs
 load-tests
 apps/api/uploads
+# never copy secrets into an image, wherever they sit in the tree
+**/.env
+**/.env.*
+!**/.env.example
+infra/prod.env
+infra/certs
+**/*.pem

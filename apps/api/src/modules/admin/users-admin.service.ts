@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import Redis from 'ioredis';
 import { REDIS } from '../../redis/redis.module';
-import { approvalDecisionSchema, ErrorCode, updateUserSchema, usersQuerySchema } from '@nextwave/shared';
+import { approvalDecisionSchema, ErrorCode, roleCategory, updateUserSchema, usersQuerySchema } from '@nextwave/shared';
 import { Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { AuditService } from '../../audit/audit.service';
@@ -72,26 +72,27 @@ export class UsersAdminService {
   // ───────────── users list / detail ─────────────
 
   async list(orgId: string, q: z.infer<typeof usersQuerySchema>) {
-    const cursor = dec<{ name: string; id: string }>(q.cursor);
+    const raw = dec<{ name?: unknown; id?: unknown }>(q.cursor);
+    // The cursor comes from the client: accept plain strings only, never a Prisma operator object.
+    if (q.cursor && !(raw && typeof raw.name === 'string' && typeof raw.id === 'string')) throw AppError.badRequest(ErrorCode.VALIDATION, 'This page link is not valid. Start the list again.');
+    const cursor = raw as { name: string; id: string } | null;
+    // Search and "after the cursor" are two separate OR groups that must BOTH hold. (They used to
+    // share the key `OR`, so page 2 silently dropped the search.)
+    const search: Prisma.UserWhereInput | null = q.q
+      ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { email: { contains: q.q.toLowerCase() } }, { enrollmentId: { startsWith: q.q } }] }
+      : null;
+    const after: Prisma.UserWhereInput | null = cursor ? { OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] } : null;
     const where: Prisma.UserWhereInput = {
       orgId,
       ...(q.role ? { role: q.role } : {}),
       ...(q.status ? { status: q.status } : { status: { not: 'PENDING' } }),
-      ...(q.q
-        ? { OR: [{ name: { contains: q.q, mode: 'insensitive' } }, { email: { contains: q.q.toLowerCase() } }, { enrollmentId: { startsWith: q.q } }] }
-        : {}),
-      ...(cursor ? { OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] } : {}),
+      AND: [search, after].filter((x): x is Prisma.UserWhereInput => !!x),
     };
-    // Combine search OR with cursor OR correctly.
-    if (q.q && cursor) {
-      where.AND = [{ OR: (where.OR as Prisma.UserWhereInput[]).slice(0, 3) }, { OR: [{ name: { gt: cursor.name } }, { name: cursor.name, id: { gt: cursor.id } }] }];
-      delete where.OR;
-    }
     const rows = await this.prisma.user.findMany({
       where,
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
       take: q.limit + 1,
-      select: { id: true, name: true, email: true, role: true, status: true, blockedReason: true, enrollmentId: true, idMismatch: true, updatedAt: true },
+      select: { id: true, name: true, email: true, role: true, status: true, blockedReason: true, enrollmentId: true, idMismatch: true, updatedAt: true, mustChangePassword: true },
     });
     const page = rows.slice(0, q.limit);
     const contexts = await this.contexts(page.map((u) => ({ id: u.id, role: u.role })));
@@ -155,6 +156,10 @@ export class UsersAdminService {
       idMismatch: u.idMismatch,
       inRoster: !!roster,
       roleOverridden: u.roleOverridden,
+      category: roleCategory(u.role),
+      // Staff only: still on the admin-issued temporary password (and until when it works).
+      mustChangePassword: u.mustChangePassword,
+      tempPasswordExpiresAt: u.mustChangePassword ? u.tempPasswordExpiresAt : null,
       createdAt: u.createdAt,
       lastLoginAt: u.lastLoginAt,
       section,
@@ -177,6 +182,15 @@ export class UsersAdminService {
     const u = await this.prisma.user.findFirst({ where: { id: userId, orgId: actor.orgId } });
     if (!u) throw AppError.notFound('User not found.');
     if (u.id === actor.id && input.role && input.role !== 'ADMIN') throw AppError.unprocessable(ErrorCode.VALIDATION, 'You cannot remove your own admin role.');
+    // Students and staff are separate kinds of account (design 09): a role never crosses the line.
+    // A student is not promoted to teacher; the admin creates a staff account instead.
+    if (input.role && roleCategory(input.role) !== roleCategory(u.role))
+      throw AppError.unprocessable(
+        ErrorCode.ROLE_CATEGORY_LOCKED,
+        u.role === 'STUDENT'
+          ? 'A student account cannot become a staff account. Create a staff account under Users › Add staff.'
+          : 'A staff account cannot become a student account.',
+      );
     const role = input.role ?? u.role;
     if (role === 'HEAD' && !input.courseId && !(await this.prisma.unitMember.count({ where: { userId, memberRole: 'HEAD' } })))
       throw AppError.unprocessable(ErrorCode.VALIDATION, 'Choose which course this head is responsible for.');
@@ -184,16 +198,8 @@ export class UsersAdminService {
     let move: { from: string | null; to: string | null; convFrom: string | null; convTo: string | null } | null = null;
     await this.prisma.$transaction(async (tx) => {
       if (input.role && input.role !== u.role) {
+        // Only staff ↔ staff reaches here (faculty, head, admin).
         await tx.user.update({ where: { id: u.id }, data: { role: input.role, roleOverridden: true } });
-        if (u.role === 'STUDENT' && input.role !== 'STUDENT') {
-          // Staff do not sit in a section as students.
-          const cur = await tx.unitMember.findFirst({ where: { userId, memberRole: 'STUDENT' } });
-          if (cur) {
-            await tx.unitMember.delete({ where: { unitId_userId: { unitId: cur.unitId, userId } } });
-            const conv = await this.sectionChat.removeMember(tx, cur.unitId, userId);
-            move = { from: cur.unitId, to: null, convFrom: conv, convTo: null };
-          }
-        }
         if (u.role === 'HEAD' && input.role !== 'HEAD') await tx.unitMember.deleteMany({ where: { userId, memberRole: 'HEAD' } });
         await this.audit.log(
           {
@@ -211,13 +217,17 @@ export class UsersAdminService {
       if (role === 'HEAD' && input.courseId) {
         const course = await tx.orgUnit.findFirst({ where: { id: input.courseId, orgId: actor.orgId, type: 'COURSE' } });
         if (!course) throw AppError.notFound('Course not found.');
+        // The form has one "Head of" field, so choosing a course REPLACES the old one (it used to add a second).
+        await tx.unitMember.deleteMany({ where: { userId, memberRole: 'HEAD', unitId: { not: course.id } } });
         await tx.unitMember.upsert({ where: { unitId_userId: { unitId: course.id, userId } }, create: { unitId: course.id, userId, memberRole: 'HEAD' }, update: { memberRole: 'HEAD' } });
       }
       if (input.sectionId !== undefined && role === 'STUDENT') {
         move = await this.moveStudent(tx, actor, u.id, u.email, input.sectionId);
       }
     });
-    if (input.role && input.role !== u.role) await this.tokens.revokeUser(u.id); // role lives in the access token
+    // The role lives in the access token and in the socket's rooms: end every session and socket so
+    // the person signs in again with the new role (a token bump alone left sockets and refresh alive).
+    if (input.role && input.role !== u.role) await this.sessions.revokeAllForUser(u.id);
     if (move) {
       const m = move as { from: string | null; to: string | null; convFrom: string | null; convTo: string | null };
       await this.sectionChat.syncSockets(u.id, { leaveSection: m.from ?? undefined, joinSection: m.to ?? undefined, leaveConv: m.convFrom, joinConv: m.convTo });
@@ -254,6 +264,8 @@ export class UsersAdminService {
     const u = await this.prisma.user.findFirst({ where: { id: userId, orgId: actor.orgId } });
     if (!u) throw AppError.notFound('User not found.');
     if (u.id === actor.id) throw AppError.unprocessable(ErrorCode.VALIDATION, 'You cannot block yourself.');
+    // Unblock always makes the account ACTIVE, so blocking a pending sign-up would approve it by the back door.
+    if (u.status === 'PENDING') throw AppError.unprocessable(ErrorCode.VALIDATION, 'This sign-up is still waiting for approval. Reject it under Pending approvals instead.');
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id: u.id }, data: { status: 'BLOCKED', blockedReason: reason } });
       await this.audit.log({ actorId: actor.id, action: 'user.block', entityType: 'user', entityId: u.id, summary: `${u.email.split('@')[0]} blocked`, note: reason }, tx);
@@ -317,35 +329,27 @@ export class UsersAdminService {
       return { ok: true };
     }
 
-    if (input.role === 'STUDENT' && !input.sectionId) throw AppError.unprocessable(ErrorCode.VALIDATION, 'Choose a section for a student.');
-    if (input.role === 'HEAD' && !input.courseId) throw AppError.unprocessable(ErrorCode.VALIDATION, 'Choose the course this head runs.');
+    // Approvals are for students only (design 09): a sign-up is never approved into a staff role.
+    const sectionId = input.sectionId;
+    if (!sectionId) throw AppError.unprocessable(ErrorCode.VALIDATION, 'Choose a section for a student.');
     let convId: string | null = null;
     await this.prisma.$transaction(async (tx) => {
-      if (input.sectionId) {
-        const sec = await tx.orgUnit.findFirst({ where: { id: input.sectionId, orgId: actor.orgId, type: 'SECTION', archivedAt: null } });
-        if (!sec) throw AppError.notFound('Section not found.');
-      }
-      await tx.user.update({
-        where: { id: u.id },
-        data: { status: 'ACTIVE', role: input.role, approvedById: actor.id, enrollmentId: input.role === 'STUDENT' ? u.emailEnrollmentId : null },
-      });
+      const sec = await tx.orgUnit.findFirst({ where: { id: sectionId, orgId: actor.orgId, type: 'SECTION', archivedAt: null } });
+      if (!sec) throw AppError.notFound('Section not found.');
+      await tx.user.update({ where: { id: u.id }, data: { status: 'ACTIVE', role: 'STUDENT', approvedById: actor.id, enrollmentId: u.emailEnrollmentId } });
       // Approval adds the person to the roster, so "role comes from the roster" stays true.
       await tx.rosterEntry.upsert({
         where: { orgId_email: { orgId: actor.orgId, email: u.email } },
-        create: { orgId: actor.orgId, email: u.email, name: u.name, role: input.role, enrollmentId: input.role === 'STUDENT' ? u.emailEnrollmentId : null, sectionId: input.role === 'STUDENT' ? input.sectionId : null },
-        update: { role: input.role, sectionId: input.role === 'STUDENT' ? input.sectionId : null, active: true },
+        create: { orgId: actor.orgId, email: u.email, name: u.name, role: 'STUDENT', enrollmentId: u.emailEnrollmentId, sectionId },
+        update: { role: 'STUDENT', sectionId, extra: {}, active: true },
       });
-      if (input.role === 'STUDENT' && input.sectionId) {
-        await tx.unitMember.create({ data: { unitId: input.sectionId, userId: u.id, memberRole: 'STUDENT' } });
-        convId = await this.sectionChat.addMember(tx, input.sectionId, u.id);
-      }
-      if (input.role === 'HEAD' && input.courseId) await tx.unitMember.create({ data: { unitId: input.courseId, userId: u.id, memberRole: 'HEAD' } });
+      await tx.unitMember.create({ data: { unitId: sectionId, userId: u.id, memberRole: 'STUDENT' } });
+      convId = await this.sectionChat.addMember(tx, sectionId, u.id);
       await tx.userSettings.upsert({ where: { userId: u.id }, create: { userId: u.id }, update: {} });
-      const where = input.sectionId ? await this.org.unitLabel(input.sectionId) : input.role.toLowerCase();
-      await this.audit.log({ actorId: actor.id, action: 'user.approve', entityType: 'user', entityId: u.id, summary: `${u.email.split('@')[0]} → ${input.role.toLowerCase()} · ${where}` }, tx);
+      await this.audit.log({ actorId: actor.id, action: 'user.approve', entityType: 'user', entityId: u.id, summary: `${u.email.split('@')[0]} → student · ${await this.org.unitLabel(sectionId)}` }, tx);
     });
     await this.org.invalidateUser(u.id);
-    if (convId && input.sectionId) await this.sectionChat.syncSockets(u.id, { joinSection: input.sectionId, joinConv: convId });
+    if (convId) await this.sectionChat.syncSockets(u.id, { joinSection: sectionId, joinConv: convId });
     await this.mail.send(u.email, 'You are in — NextWave', 'Your NextWave account was approved. Sign in with your university email and password.').catch(() => undefined);
     return { ok: true };
   }

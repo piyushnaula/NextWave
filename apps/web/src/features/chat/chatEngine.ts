@@ -30,7 +30,22 @@ export interface EngineState {
 }
 
 type Listener = () => void;
+type EngineSocket = ReturnType<typeof getSocket>;
 const TYPING_TTL_MS = 6000;
+/** Backoff for transient failures (timeout, rate limit, server error): 1 s, 2 s, 4 s … capped. */
+const RETRY_BASE_MS = 1000;
+const RETRY_MAX_MS = 30_000;
+/** chat:sync pages fetched per reconnect before a thread is reset to its newest page instead. */
+const MAX_SYNC_ROUNDS = 5;
+/** The server accepts at most this many cursors per chat:sync (syncSchema). */
+const MAX_SYNC_CURSORS = 500;
+
+const backoff = (attempt: number) => Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** attempt);
+const emptyState = (): EngineState => ({ threads: {}, pending: [], typing: {}, synced: null, online: false });
+
+interface SyncResponse {
+  conversations: { conversationId: string; messages: ChatMessage[]; truncated: boolean }[];
+}
 
 /**
  * Client chat engine, one per signed-in tab. Ordering comes from the server `seq`; the engine
@@ -38,13 +53,32 @@ const TYPING_TTL_MS = 6000;
  * harmless.
  */
 class ChatEngine {
-  private state: EngineState = { threads: {}, pending: [], typing: {}, synced: null, online: false };
+  private state: EngineState = emptyState();
   private listeners = new Set<Listener>();
   private userId: string | null = null;
+  /** The socket the listeners are attached to: sign-out discards it and the next sign-in makes a new one. */
+  private socket: EngineSocket | null = null;
+  /**
+   * Bumped by stop(). Every async step compares it after an await, so a reply that arrives after
+   * sign-out (or after another user signed in) is never written into the new session's state.
+   */
+  private epoch = 0;
   private blocked = new Set<string>();
   private flushing = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryAttempt = 0;
   private wasDisconnected = false;
   private detach: (() => void) | null = null;
+  /** Threads whose first page is being fetched (count of requests in flight). */
+  private loading = new Map<string, number>();
+  /**
+   * conversationId → last seq known to be gap-free, kept while a resync is unfinished. The thread's
+   * own last message cannot be used: a live message can land beyond the hole before it is filled.
+   */
+  private syncFrom: Record<string, number> = {};
+  private resyncRun = 0;
+  private resyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private resyncAttempt = 0;
   /** Called when the conversation list should refresh (new message, membership change). */
   onListChange: () => void = () => undefined;
   onPresence: (userId: string, online: boolean) => void = () => undefined;
@@ -67,10 +101,14 @@ class ChatEngine {
 
   /** Start for a user (idempotent). Restores their outbox and wires socket events. */
   async start(userId: string) {
-    if (this.userId === userId) return;
-    this.stop();
-    this.userId = userId;
     const s = getSocket();
+    // Same user on a new socket (signed out and in again in this tab) must re-wire: the old
+    // listeners sit on a socket that will never connect again.
+    if (this.userId === userId && this.socket === s) return;
+    this.stop();
+    const epoch = this.epoch;
+    this.userId = userId;
+    this.socket = s;
     const onNew = (m: ChatMessage) => this.receive(m);
     const onRemoved = (p: { conversationId: string; messageId: string }) =>
       this.setThread(p.conversationId, (t) => ({ ...t, messages: t.messages.map((m) => (m.id === p.messageId ? { ...m, removed: true, body: null, media: null } : m)) }));
@@ -87,8 +125,11 @@ class ChatEngine {
     const onConnect = () => {
       this.set({ online: true });
       void this.flush();
-      if (this.wasDisconnected) void this.resync();
+      // Also when an earlier resync did not finish: its cursors are still waiting in syncFrom.
+      if (this.wasDisconnected || Object.keys(this.syncFrom).length) void this.resync();
       this.wasDisconnected = false;
+      // Read receipts that could not be sent while offline (the thread was on screen then).
+      for (const [conversationId, seq] of Object.entries(this.readRetry)) this.sendRead(conversationId, seq);
     };
     const onDisconnect = () => {
       this.wasDisconnected = true;
@@ -113,21 +154,48 @@ class ChatEngine {
       s.off('disconnect', onDisconnect);
     };
     const saved = await outbox.all(userId);
-    this.set({ pending: saved.map((i) => ({ ...i, status: i.error ? 'failed' : 'sending' })), online: s.connected });
+    if (epoch !== this.epoch) return; // stopped (or restarted) while the outbox was being read
+    // send() may have queued something meanwhile: keep the live entry (it knows the newer status).
+    const live = new Map(this.state.pending.map((p) => [p.clientMsgId, p]));
+    const restored: Pending[] = saved.map((i) => live.get(i.clientMsgId) ?? { ...i, status: i.error ? 'failed' : 'sending' });
+    const known = new Set(saved.map((i) => i.clientMsgId));
+    this.set({ pending: [...restored, ...this.state.pending.filter((p) => !known.has(p.clientMsgId))], online: s.connected });
     void this.refreshBlocked();
     if (s.connected) void this.flush();
   }
 
+  /**
+   * Sign-out / session reset. Clears everything tied to the user (threads, outbox view, read
+   * markers, blocked list, timers) so the next person in this tab starts clean, and tells the
+   * subscribers so no stale thread stays on screen.
+   */
   stop() {
     this.detach?.();
     this.detach = null;
+    this.socket = null;
     this.userId = null;
-    this.state = { threads: {}, pending: [], typing: {}, synced: null, online: false };
+    this.epoch++;
+    this.flushing = false;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.resyncTimer) clearTimeout(this.resyncTimer);
+    this.retryTimer = null;
+    this.resyncTimer = null;
+    this.retryAttempt = 0;
+    this.resyncAttempt = 0;
+    this.blocked = new Set();
+    this.wasDisconnected = false;
+    this.loading.clear();
+    this.syncFrom = {};
+    this.lastRead = {};
+    this.readRetry = {};
+    this.lastTyping = {};
+    this.set(emptyState());
   }
 
   async refreshBlocked() {
+    const epoch = this.epoch;
     const rows = await api<{ id: string }[]>('/users/blocked').catch(() => []);
-    this.blocked = new Set(rows.map((r) => r.id));
+    if (epoch === this.epoch) this.blocked = new Set(rows.map((r) => r.id));
   }
 
   private merge(list: ChatMessage[], incoming: ChatMessage[]) {
@@ -138,7 +206,10 @@ class ChatEngine {
 
   private receive(m: ChatMessage) {
     const mine = m.sender?.id === this.userId;
-    if (this.state.threads[m.conversationId]?.loaded) this.setThread(m.conversationId, (t) => ({ ...t, messages: this.merge(t.messages, [m]) }));
+    // Also while the first page is being fetched: the page may have been read before this message
+    // was stored, and it will not be delivered again. load() merges it with the page.
+    if (this.state.threads[m.conversationId]?.loaded || this.loading.has(m.conversationId))
+      this.setThread(m.conversationId, (t) => ({ ...t, messages: this.merge(t.messages, [m]) }));
     if (mine && m.clientMsgId) this.dropPending(m.clientMsgId);
     // The sender stops typing once their message lands.
     if (m.sender && this.state.typing[m.conversationId]?.[m.sender.id]) {
@@ -150,17 +221,40 @@ class ChatEngine {
     this.onListChange();
   }
 
+  /**
+   * Loads the newest page and makes it the thread. Anything already held that is older than the
+   * page is dropped (it may not be contiguous with it: a reset after a long disconnect, or a
+   * message buffered during an earlier failed load); newer live messages are kept.
+   */
   async load(conversationId: string) {
-    const page = await api<{ items: ChatMessage[]; hasMore: boolean }>(`/conversations/${conversationId}/messages`, { query: { limit: 50 } });
-    this.setThread(conversationId, (t) => ({ ...t, messages: this.merge(t.messages, page.items), hasMore: page.hasMore, loaded: true }));
-    const last = page.items.at(-1);
-    if (last) void emitAck(Ev.chatDelivered, { conversationId, seq: last.seq }).catch(() => undefined);
+    const epoch = this.epoch;
+    this.loading.set(conversationId, (this.loading.get(conversationId) ?? 0) + 1);
+    try {
+      const page = await api<{ items: ChatMessage[]; hasMore: boolean }>(`/conversations/${conversationId}/messages`, { query: { limit: 50 } });
+      if (epoch !== this.epoch) return;
+      const last = page.items.at(-1);
+      this.setThread(conversationId, (t) => ({
+        ...t,
+        messages: this.merge([], [...page.items, ...t.messages.filter((m) => m.seq > (last?.seq ?? 0))]),
+        hasMore: page.hasMore,
+        loaded: true,
+      }));
+      if (last) void emitAck(Ev.chatDelivered, { conversationId, seq: last.seq }).catch(() => undefined);
+    } finally {
+      if (epoch === this.epoch) {
+        const n = (this.loading.get(conversationId) ?? 1) - 1;
+        if (n > 0) this.loading.set(conversationId, n);
+        else this.loading.delete(conversationId);
+      }
+    }
   }
 
   async loadOlder(conversationId: string) {
+    const epoch = this.epoch;
     const first = this.state.threads[conversationId]?.messages[0];
     if (!first) return;
     const page = await api<{ items: ChatMessage[]; hasMore: boolean }>(`/conversations/${conversationId}/messages`, { query: { beforeSeq: first.seq, limit: 50 } });
+    if (epoch !== this.epoch) return;
     this.setThread(conversationId, (t) => ({ ...t, messages: this.merge(t.messages, page.items), hasMore: page.hasMore }));
   }
 
@@ -176,23 +270,58 @@ class ChatEngine {
     });
   }
 
-  /** Reconnect: fetch everything after the last seq of each open thread, in order. */
+  /**
+   * Reconnect: fetch everything after the last seq of each open thread, in order. The server
+   * answers at most CHAT_LIMITS.syncPerConversation messages per chat and says `truncated` when
+   * there are more, so keep paging from the last seq it returned. A thread still truncated after
+   * MAX_SYNC_ROUNDS is reset to its newest page (older messages come back with "Load earlier"),
+   * which bounds the work after a very long absence and still leaves no hole.
+   */
   private async resync() {
-    const cursors = Object.entries(this.state.threads)
-      .filter(([, t]) => t.loaded)
-      .map(([conversationId, t]) => ({ conversationId, lastSeq: t.messages.at(-1)?.seq ?? 0 }));
-    if (!cursors.length) return this.onListChange();
+    const epoch = this.epoch;
+    const run = ++this.resyncRun;
+    // A newer run (another reconnect) takes over; it continues from the cursors kept in syncFrom.
+    const stale = () => epoch !== this.epoch || run !== this.resyncRun;
+    if (this.resyncTimer) clearTimeout(this.resyncTimer);
+    this.resyncTimer = null;
+    for (const [id, t] of Object.entries(this.state.threads)) if (t.loaded) this.syncFrom[id] ??= t.messages.at(-1)?.seq ?? 0;
+    if (!Object.keys(this.syncFrom).length) return this.onListChange();
+    let count = 0;
     try {
-      const res = await emitAck<{ conversations: { conversationId: string; messages: ChatMessage[] }[] }>(Ev.chatSync, { cursors });
-      let count = 0;
-      for (const c of res.conversations) {
-        count += c.messages.filter((m) => m.sender?.id !== this.userId).length;
-        this.setThread(c.conversationId, (t) => ({ ...t, messages: this.merge(t.messages, c.messages) }));
+      for (let round = 0; round < MAX_SYNC_ROUNDS && Object.keys(this.syncFrom).length; round++) {
+        const cursors = Object.entries(this.syncFrom)
+          .slice(0, MAX_SYNC_CURSORS)
+          .map(([conversationId, lastSeq]) => ({ conversationId, lastSeq }));
+        const res = await emitAck<SyncResponse>(Ev.chatSync, { cursors });
+        if (stale()) return;
+        const more = new Set<string>();
+        for (const c of res.conversations) {
+          count += c.messages.filter((m) => m.sender?.id !== this.userId).length;
+          this.setThread(c.conversationId, (t) => ({ ...t, messages: this.merge(t.messages, c.messages) }));
+          if (!c.truncated) continue;
+          more.add(c.conversationId);
+          const last = c.messages.at(-1);
+          if (last) this.syncFrom[c.conversationId] = last.seq;
+        }
+        // Asked and not truncated (or not in the answer: nothing new, or no longer a member) → done.
+        for (const c of cursors) if (!more.has(c.conversationId)) delete this.syncFrom[c.conversationId];
       }
-      if (count) this.set({ synced: { count, at: Date.now() } });
+      for (const id of Object.keys(this.syncFrom)) {
+        await this.load(id);
+        if (stale()) return;
+        delete this.syncFrom[id];
+      }
+      this.resyncAttempt = 0;
     } catch {
-      // The next reconnect tries again; the list refresh below still shows unread counts.
+      if (stale()) return;
+      // Still connected but the sync failed (timeout, rate limit): without a retry the hole would
+      // stay until the next disconnect. The unfinished cursors are kept in syncFrom.
+      this.resyncTimer = setTimeout(() => {
+        this.resyncTimer = null;
+        if (this.socket?.connected) void this.resync();
+      }, backoff(this.resyncAttempt++));
     }
+    if (count) this.set({ synced: { count, at: Date.now() } });
     this.onListChange();
   }
 
@@ -210,27 +339,52 @@ class ChatEngine {
     return true;
   }
 
-  /** Sends queued messages one at a time, oldest first, so order is kept across reconnects. */
+  /**
+   * Sends queued messages one at a time, oldest first, so order is kept across reconnects.
+   * - Only one loop runs at a time and it re-reads the live queue after every ack, so a message
+   *   queued while another awaits its ack is picked up by the same loop (no second sender, no
+   *   double send).
+   * - A transient failure (timeout, rate limit, server error) stops the loop at that message, to
+   *   keep the order, and retries on a capped backoff timer. Resending is safe: the server
+   *   deduplicates by clientMsgId.
+   */
   async flush() {
-    if (this.flushing || !getSocket().connected) return;
+    if (this.flushing || !this.userId || !getSocket().connected) return;
+    const epoch = this.epoch;
     this.flushing = true;
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
     try {
-      for (const p of [...this.state.pending]) {
-        if (p.status !== 'sending') continue;
+      for (;;) {
+        const p = this.state.pending.find((x) => x.status === 'sending');
+        if (!p) break;
         try {
           await emitAck<SendAck>(Ev.chatSend, { clientMsgId: p.clientMsgId, conversationId: p.conversationId, body: p.body, mediaId: p.mediaId, replyToId: p.replyToId });
           await outbox.remove(p.clientMsgId);
+          if (epoch !== this.epoch) return;
+          this.retryAttempt = 0;
           this.markPending(p.clientMsgId, 'sent');
         } catch (err) {
+          if (epoch !== this.epoch) return;
           const code = (err as { code?: string }).code ?? '';
-          if (!PERMANENT.has(code)) break; // offline / timeout: keep the order, retry on reconnect
+          if (!PERMANENT.has(code)) {
+            this.retryTimer = setTimeout(() => {
+              this.retryTimer = null;
+              void this.flush(); // does nothing while offline; the connect handler flushes then
+            }, backoff(this.retryAttempt++));
+            break;
+          }
+          // Discarded while it was in flight: do not put it back.
+          if (!this.state.pending.some((x) => x.clientMsgId === p.clientMsgId)) continue;
           const message = (err as Error).message;
           await outbox.put({ ...p, error: message });
+          if (epoch !== this.epoch) return;
           this.set({ pending: this.state.pending.map((x) => (x.clientMsgId === p.clientMsgId ? { ...x, status: 'failed', error: message } : x)) });
         }
       }
     } finally {
-      this.flushing = false;
+      // After stop() the flag belongs to the next session; do not clear its running loop's flag.
+      if (epoch === this.epoch) this.flushing = false;
     }
   }
 
@@ -263,20 +417,36 @@ class ChatEngine {
   }
 
   private lastRead: Record<string, number> = {};
+  /** conversationId → seq of a read receipt that failed to send; re-sent on the next connect. */
+  private readRetry: Record<string, number> = {};
   markRead(conversationId: string) {
     const last = this.state.threads[conversationId]?.messages.at(-1);
     if (!last || (this.lastRead[conversationId] ?? 0) >= last.seq) return;
-    this.lastRead[conversationId] = last.seq;
-    void emitAck(Ev.chatRead, { conversationId, seq: last.seq })
-      .then(() => this.onListChange())
-      .catch(() => delete this.lastRead[conversationId]);
+    this.sendRead(conversationId, last.seq);
   }
 
-  private lastTyping = 0;
+  private sendRead(conversationId: string, seq: number) {
+    const epoch = this.epoch;
+    this.lastRead[conversationId] = Math.max(this.lastRead[conversationId] ?? 0, seq);
+    delete this.readRetry[conversationId];
+    void emitAck(Ev.chatRead, { conversationId, seq })
+      .then(() => this.onListChange())
+      .catch((err: { code?: string }) => {
+        if (epoch !== this.epoch) return;
+        if (this.lastRead[conversationId] === seq) delete this.lastRead[conversationId];
+        // The exact seq that was on screen, not "whatever is newest at reconnect": messages that
+        // arrive later must not be marked read unseen.
+        if (!PERMANENT.has(err?.code ?? '')) this.readRetry[conversationId] = Math.max(this.readRetry[conversationId] ?? 0, seq);
+      });
+  }
+
+  /** Per conversation: typing in one chat must not swallow the "typing" signal of another. */
+  private lastTyping: Record<string, number> = {};
   typing(conversationId: string, typing: boolean) {
     const now = Date.now();
-    if (typing && now - this.lastTyping < 3000) return;
-    this.lastTyping = typing ? now : 0;
+    if (typing && now - (this.lastTyping[conversationId] ?? 0) < 3000) return;
+    if (typing) this.lastTyping[conversationId] = now;
+    else delete this.lastTyping[conversationId];
     void emitAck(Ev.chatTyping, { conversationId, typing }).catch(() => undefined);
   }
 
@@ -285,7 +455,9 @@ class ChatEngine {
   }
 
   async afterBlock() {
+    const epoch = this.epoch;
     await this.refreshBlocked();
+    if (epoch !== this.epoch) return;
     for (const [id, t] of Object.entries(this.state.threads)) this.setThread(id, () => ({ ...t, messages: t.messages.filter((m) => !m.sender || !this.blocked.has(m.sender.id)) }));
   }
 }

@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { AUDIT_ACTION_GROUPS, auditQuerySchema, parseUniversityEmail, Policy } from '@nextwave/shared';
 import { Prisma } from '@prisma/client';
-import Papa from 'papaparse';
 import { z } from 'zod';
 import { AuditService } from '../../audit/audit.service';
+import { decodeKeysetCursor, toCsv } from '../../common/csv';
 import type { AuthUser } from '../../common/decorators/auth.decorators';
 import { PrismaService } from '../../database/prisma.service';
 import { FEATURE_KEYS, FeatureFlagsService, FeatureKey } from '../../policy/feature-flags.service';
@@ -105,10 +105,10 @@ export class PlatformAdminService {
   }
 
   async auditList(q: z.infer<typeof auditQuerySchema>) {
-    const cursor = q.cursor ? (JSON.parse(Buffer.from(q.cursor, 'base64url').toString()) as { at: string; id: string }) : null;
+    const cursor = q.cursor ? decodeKeysetCursor(q.cursor) : null;
     const where = this.auditWhere(q);
     const rows = await this.prisma.auditLog.findMany({
-      where: cursor ? { AND: [where, { OR: [{ at: { lt: new Date(cursor.at) } }, { at: new Date(cursor.at), id: { lt: cursor.id } }] }] } : where,
+      where: cursor ? { AND: [where, { OR: [{ at: { lt: cursor.at } }, { at: cursor.at, id: { lt: cursor.id } }] }] } : where,
       orderBy: [{ at: 'desc' }, { id: 'desc' }],
       take: q.limit + 1,
       include: { actor: { select: { email: true, name: true } } },
@@ -131,8 +131,10 @@ export class PlatformAdminService {
 
   async auditCsv(q: z.infer<typeof auditQuerySchema>): Promise<string> {
     const rows = await this.prisma.auditLog.findMany({ where: this.auditWhere(q), orderBy: { at: 'desc' }, take: 50_000, include: { actor: { select: { email: true } } } });
-    return Papa.unparse(
-      rows.map((r) => ({ at: r.at.toISOString(), action: r.action, summary: r.summary ?? '', reason: r.note ?? '', actor: r.actor?.email ?? 'system', entity_type: r.entityType, entity_id: r.entityId ?? '' })),
+    // toCsv escapes cells that start with = + - @ so a name or note cannot run as a spreadsheet formula.
+    return toCsv(
+      ['at', 'action', 'summary', 'reason', 'actor', 'entity_type', 'entity_id'],
+      rows.map((r) => [r.at.toISOString(), r.action, r.summary ?? '', r.note ?? '', r.actor?.email ?? 'system', r.entityType, r.entityId ?? '']),
     );
   }
 

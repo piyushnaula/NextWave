@@ -20,6 +20,8 @@ interface SessionUser {
   role: Role;
   orgId: string;
   status: string;
+  /** carried into the access token so the guard can limit a temporary-password session */
+  mustChangePassword?: boolean;
 }
 
 /**
@@ -131,11 +133,20 @@ export class SessionService {
 
   /** Sign out everywhere (also used for password reset, block, role change). */
   async revokeAllForUser(userId: string, opts: { exceptSessionId?: string } = {}) {
-    const sessions = await this.prisma.authSession.findMany({ where: { userId, revokedAt: null }, select: { id: true } });
-    const ids = sessions.map((s) => s.id).filter((id) => id !== opts.exceptSessionId);
+    // A login is a FAMILY of sessions (one per refresh). The caller's access token may name an
+    // older member than the one their cookie holds now (another tab refreshed in between), so
+    // "keep mine" means keep the family, not the single id; keeping the id signed the caller out.
+    const keepFamily = opts.exceptSessionId
+      ? ((await this.prisma.authSession.findUnique({ where: { id: opts.exceptSessionId }, select: { familyId: true } }))?.familyId ?? null)
+      : null;
+    const sessions = await this.prisma.authSession.findMany({ where: { userId, revokedAt: null }, select: { id: true, familyId: true } });
+    const ids = sessions.filter((s) => !keepFamily || s.familyId !== keepFamily).map((s) => s.id);
     await this.prisma.authSession.updateMany({ where: { id: { in: ids } }, data: { revokedAt: new Date() } });
     if (opts.exceptSessionId) {
-      await Promise.all(ids.map((id) => this.tokens.revokeSession(id)));
+      // Bump the token version: that also kills access tokens issued under session ids that were
+      // already rotated away (they were never marked). The caller's own token dies with them and
+      // is renewed by their still-valid refresh cookie on the next request.
+      await this.tokens.revokeUser(userId);
     } else {
       await this.tokens.revokeUser(userId);
       await this.realtime.disconnectUser(userId);

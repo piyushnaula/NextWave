@@ -57,16 +57,36 @@ export function sanitizeElement(el: CanvasElement, ownerId: string): Sanitized {
   if (link != null && !(typeof link === 'string' && /^https?:\/\/[^\s"<>]{1,2000}$/i.test(link)))
     (copy as { link?: unknown }).link = null;
   delete (copy as { fileId?: unknown }).fileId;
+  cleanStrings(copy);
   if (JSON.stringify(copy).length > CANVAS_LIMITS.elementBytes)
     return { ok: false, reason: 'TOO_LARGE' };
   return { ok: true, element: copy };
+}
+
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+/** Text Postgres can store in jsonb: no NUL and no half surrogate pairs. */
+export function pgSafe(text: string): string {
+  return text.replace(/\u0000/g, '').replace(LONE_SURROGATE, '\uFFFD');
+}
+/** Applies pgSafe to every string inside an element, in place (elements are plain JSON). */
+function cleanStrings(node: unknown, depth = 0): void {
+  if (!node || typeof node !== 'object' || depth > 8) return;
+  const rec = node as Record<string, unknown>;
+  for (const k of Object.keys(rec)) {
+    const v = rec[k];
+    if (typeof v === 'string') rec[k] = pgSafe(v);
+    else cleanStrings(v, depth + 1);
+  }
 }
 
 /** Short human label: "Text “2NF?”", "box", "arrow". */
 export function elementLabel(el: { type: string; text?: unknown }): string {
   if (el.type === 'text' && typeof el.text === 'string' && el.text.trim()) {
     const t = el.text.trim().replace(/\s+/g, ' ');
-    return `text “${t.length > 40 ? `${t.slice(0, 39)}…` : t}”`;
+    // Cut by code point: slicing UTF-16 units can split an emoji into half a character, which
+    // Postgres refuses to store as JSON (and then every later flush of the board fails).
+    const chars = Array.from(pgSafe(t));
+    return `text “${chars.length > 40 ? `${chars.slice(0, 39).join('')}…` : chars.join('')}”`;
   }
   return typeWord(el.type);
 }

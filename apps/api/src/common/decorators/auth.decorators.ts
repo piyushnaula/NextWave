@@ -8,6 +8,8 @@ export interface AuthUser {
   role: Role;
   orgId: string;
   sessionId: string;
+  /** Signed in with a temporary password: only routes marked @AllowPasswordChange() are open. */
+  mustChangePassword: boolean;
 }
 
 export interface AuthedRequest extends Request {
@@ -17,6 +19,13 @@ export interface AuthedRequest extends Request {
 export const IS_PUBLIC = 'isPublic';
 /** Skips the global JWT guard (sign-in, sign-up, health, signed webhooks). */
 export const Public = () => SetMetadata(IS_PUBLIC, true);
+
+export const ALLOW_PASSWORD_CHANGE = 'allowPasswordChange';
+/**
+ * Routes a temporary-password session may call (see who it is, set the password, sign out).
+ * Everything else is refused by the global guard until a permanent password is set.
+ */
+export const AllowPasswordChange = () => SetMetadata(ALLOW_PASSWORD_CHANGE, true);
 
 export const ROLES = 'roles';
 /** Coarse role gate; fine-grained scope checks (which section, which course) happen in services. */

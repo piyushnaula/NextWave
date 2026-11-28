@@ -65,7 +65,7 @@ export function AnnouncementsPage() {
   }, [focusId, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const doAck = (id: string) =>
-    ack.mutate(id, { onError: (e) => toast((e as Error).message) });
+    ack.mutate(id, { onError: (e) => toast((e as Error).message, 'bad') });
 
   return (
     <div>

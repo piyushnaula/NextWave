@@ -34,6 +34,8 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       this.tokens
         .verifyAccess(token)
         .then((user) => {
+          // Same rule as the HTTP guard: no realtime until the temporary password is replaced.
+          if (user.mustChangePassword) return next(new Error('UNAUTHENTICATED'));
           (socket as AuthedSocket).data.user = user;
           next();
         })
@@ -45,6 +47,17 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     const user = client.data.user;
     if (!user) return client.disconnect(true);
     socketsGauge.inc();
+    try {
+      await this.joinRooms(client, user);
+    } catch (err) {
+      // Nest does not await this hook: an uncaught rejection here (database or Redis blip during a
+      // reconnect storm) would take the whole process down. Drop the socket; the client retries.
+      this.logger.warn(`socket setup failed for ${user.id}: ${(err as Error).message}`);
+      client.disconnect(true);
+    }
+  }
+
+  private async joinRooms(client: AuthedSocket, user: NonNullable<AuthedSocket['data']['user']>) {
     const rooms = [Rooms.user(user.id)];
     if (user.role === 'ADMIN') rooms.push(Rooms.admins());
     const sections = await this.prisma.unitMember.findMany({
@@ -60,11 +73,16 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     for (const c of convs) rooms.push(Rooms.conversation(c.conversationId));
     await client.join(rooms);
     await this.presence.connected(user.id, client.id);
+    // Every answered ping (20 s) renews "online". The key's expiry is only a safety net for a
+    // crashed server; it used to be renewed by typing alone, so a reader went "offline" after 2 minutes.
+    client.conn.on('heartbeat', () => void this.presence.touch(user.id).catch(() => undefined));
   }
 
   async handleDisconnect(client: AuthedSocket) {
     const user = client.data.user;
-    if (user) socketsGauge.dec();
-    if (user) await this.presence.disconnected(user.id, client.id);
+    if (!user) return;
+    socketsGauge.dec();
+    // Best effort: the presence key expires by itself if this fails.
+    await this.presence.disconnected(user.id, client.id).catch((err: Error) => this.logger.warn(`presence cleanup failed: ${err.message}`));
   }
 }

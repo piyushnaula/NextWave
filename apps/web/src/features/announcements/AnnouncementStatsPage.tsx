@@ -197,6 +197,13 @@ export function MyNoticesPage() {
 /** AnnouncementStats.html — poster (or admin) only. */
 export function AnnouncementStatsPage() {
   const { id } = useParams<{ id: string }>();
+  // The router keeps this component mounted when only `:id` changes (a click in "My past
+  // notices"), so its state — "Reminder sent ✓", the open edit dialog, how many pending rows
+  // are shown — carried over to the next notice. `key` gives every notice a fresh instance.
+  return <NoticeStats key={id} id={id} />;
+}
+
+function NoticeStats({ id }: { id: string | undefined }) {
   const stats = useStats(id);
   const qc = useQueryClient();
   const { toast } = useOverlay();
@@ -209,7 +216,7 @@ export function AnnouncementStatsPage() {
       setSent(r.reminded);
       void qc.invalidateQueries({ queryKey: ['ann', 'stats', id] });
     },
-    onError: (e) => toast((e as Error).message),
+    onError: (e) => toast((e as Error).message, 'bad'),
   });
 
   if (stats.isLoading) return <Spinner />;
@@ -374,7 +381,7 @@ export function AnnouncementStatsPage() {
               <button
                 type="button"
                 className="mono"
-                onClick={() => void downloadFile(`/announcements/${a.id}/non-ack.csv`, csvName).catch((e: Error) => toast(e.message))}
+                onClick={() => void downloadFile(`/announcements/${a.id}/non-ack.csv`, csvName).catch((e: Error) => toast(e.message, 'bad'))}
                 style={{ border: 0, background: 'none', padding: '4px 2px', margin: '-4px -2px', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', color: 'var(--ink)', fontSize: 'var(--fs-xs)' }}
               >
                 download list (CSV)

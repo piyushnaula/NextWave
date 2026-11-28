@@ -566,6 +566,18 @@ function Thread({ d }: { d: ConversationDetail }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const stick = useRef(true);
   const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  /** Set while "Load earlier messages" runs: the distance from the bottom to restore afterwards. */
+  const anchor = useRef<{ firstId: string | undefined; fromBottom: number } | null>(null);
+  // What is in the box *now*, for code that finishes later (an upload) than the render it started in.
+  const latest = useRef({ draft, reply, mounted: true });
+  latest.current.draft = draft;
+  latest.current.reply = reply;
+  useEffect(() => {
+    const l = latest.current;
+    l.mounted = true;
+    return () => void (l.mounted = false);
+  }, []);
 
   useEffect(() => {
     if (!thread?.loaded) void chatEngine.load(d.id).catch((e: Error) => toast(e.message));
@@ -581,10 +593,40 @@ function Thread({ d }: { d: ConversationDetail }) {
   }, [d.id, lastSeq]);
 
   // Keep the newest message in view unless the reader scrolled up.
+  const firstId = thread?.messages[0]?.id;
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [thread?.messages.length, pending.length, d.id]);
+    if (!el) return;
+    const a = anchor.current;
+    if (a) {
+      // Older messages were added above: the browser keeps scrollTop, which would jump the reader
+      // up by a whole page. Restore the same distance from the bottom instead.
+      if (a.firstId !== firstId) {
+        el.scrollTop = el.scrollHeight - a.fromBottom;
+        anchor.current = null;
+      } else a.fromBottom = el.scrollHeight - el.scrollTop; // a live message grew the list meanwhile
+      return;
+    }
+    if (stick.current) el.scrollTop = el.scrollHeight;
+  }, [thread?.messages.length, pending.length, d.id, firstId]);
+
+  const loadOlder = async () => {
+    const el = scroller.current;
+    if (!el || loadingOlder) return;
+    stick.current = false;
+    const mark = { firstId, fromBottom: el.scrollHeight - el.scrollTop };
+    anchor.current = mark;
+    setLoadingOlder(true);
+    try {
+      await chatEngine.loadOlder(d.id);
+    } catch (err) {
+      toast((err as Error).message || 'Could not load earlier messages.', 'bad');
+    } finally {
+      // Nothing was added above (error, or no older messages): there is nothing to compensate.
+      if (anchor.current === mark && chatEngine.getState().threads[d.id]?.messages[0]?.id === mark.firstId) anchor.current = null;
+      setLoadingOlder(false);
+    }
+  };
 
   const search = useQuery({
     queryKey: ['chat', 'search', d.id, term],
@@ -630,14 +672,21 @@ function Thread({ d }: { d: ConversationDetail }) {
     setUpload({ name: file.name, pct: 0 });
     try {
       const media = await uploadFile(file, 'CHAT', (pct) => setUpload({ name: file.name, pct }));
-      await chatEngine.send({
+      // The upload can take a while. `draft`/`reply` in this closure are from when the file was
+      // picked: by now that text may have been sent on its own or changed. Use what is in the box
+      // now (nothing if the reader has left this chat), and afterwards clear only what was sent.
+      const now = latest.current;
+      const text = now.mounted ? now.draft : '';
+      const replyTo = now.mounted ? now.reply : null;
+      const queued = await chatEngine.send({
         conversationId: d.id,
         mediaId: media.id,
-        body: draft.trim() || undefined,
-        replyToId: reply?.id,
+        body: text.trim() || undefined,
+        replyToId: replyTo?.id,
       });
-      setDraft('');
-      setReply(null);
+      if (!queued) return toast('Could not send the file. Try again.', 'bad');
+      setDraft((cur) => (cur === text ? '' : cur));
+      setReply((cur) => (cur === replyTo ? null : cur));
       stick.current = true;
     } catch (err) {
       toast((err as Error).message, 'bad');
@@ -677,8 +726,13 @@ function Thread({ d }: { d: ConversationDetail }) {
           }))
         )
           return;
-        await api(`/messages/${m.id}`, { method: 'DELETE' });
-        chatEngine.hideLocally(d.id, m.id);
+        try {
+          await api(`/messages/${m.id}`, { method: 'DELETE' });
+          chatEngine.hideLocally(d.id, m.id);
+        } catch (err) {
+          // Keep the message on screen: hiding it only here would bring it back on the next load.
+          toast((err as Error).message || 'Could not delete the message.', 'bad');
+        }
       },
     });
     if (!mine && !m.removed)
@@ -911,12 +965,10 @@ function Thread({ d }: { d: ConversationDetail }) {
             type="button"
             className="btn btn-g btn-sm"
             style={{ alignSelf: 'center' }}
-            onClick={() => {
-              stick.current = false;
-              void chatEngine.loadOlder(d.id);
-            }}
+            disabled={loadingOlder}
+            onClick={() => void loadOlder()}
           >
-            Load earlier messages
+            {loadingOlder ? 'Loading…' : 'Load earlier messages'}
           </button>
         )}
         {!thread?.loaded && !searching ? (

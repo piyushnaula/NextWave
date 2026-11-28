@@ -6,6 +6,11 @@ roll call in the app or a CSV import for classroom classes, presence checks for 
 finalize, ERP CSV export and student appeals. (GPS attendance and device binding were removed in M11 —
 see [`docs/design/07-roll-call-attendance.md`](docs/design/07-roll-call-attendance.md).)
 
+**Accounts:** students sign up with their university email (roster match or admin approval). Faculty, heads
+and office staff never sign up: an admin adds them under Admin › Users › **Add staff** and hands over the email
+and a temporary password, which must be replaced at first sign-in. A student account can never be given a staff
+role, and the reverse ([`docs/design/09-staff-accounts.md`](docs/design/09-staff-accounts.md)).
+
 - System design: [`docs/nextwave.md`](docs/nextwave.md)
 - Build design docs + ADRs: [`docs/design/`](docs/design/)
 - Progress tracker: [`docs/PROGRESS.md`](docs/PROGRESS.md)

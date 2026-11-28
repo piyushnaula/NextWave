@@ -26,6 +26,11 @@ export const createRollCallSchema = z.object({
   /** When the class took place; defaults to now. */
   classAt: z.string().datetime({ offset: true }).optional(),
   source: z.enum(['ROLL_CALL', 'CSV_IMPORT']).default('ROLL_CALL'),
+  /**
+   * Made once by the form (a UUID). Sending the same save again (retry after a lost response,
+   * double click) returns the session already created instead of a second class.
+   */
+  requestId: uuid.optional(),
   /** The imported file's name (CSV only), kept on the session for the audit trail. */
   fileName: z.string().trim().max(120).optional(),
   marks: z.array(rollCallMarkSchema).min(1).max(CSV_IMPORT_LIMITS.maxRows),

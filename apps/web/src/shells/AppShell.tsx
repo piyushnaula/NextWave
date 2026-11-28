@@ -5,6 +5,7 @@ import { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { roleHome, useAuth, useMe } from '../app/auth';
 import { WaveMark } from '../components/Logo';
+import { useOverlay } from '../components/overlay';
 import { api } from '../lib/api';
 import { getSocket } from '../lib/socket';
 import { DRAWER_QUERY, useMediaQuery } from '../lib/useMediaQuery';
@@ -111,6 +112,7 @@ export function Sidebar({ badges, drawer = false, open = false, onClose }: { bad
   const me = useMe();
   const { logout } = useAuth();
   const navigate = useNavigate();
+  const { toast } = useOverlay();
   const { pathname } = useLocation();
   const items = NAV[me.role];
   const ref = useRef<HTMLElement>(null);
@@ -164,8 +166,13 @@ export function Sidebar({ badges, drawer = false, open = false, onClose }: { bad
           type="button"
           className="mono"
           onClick={async () => {
-            await logout();
-            navigate('/login');
+            try {
+              await logout();
+              navigate('/login');
+            } catch (err) {
+              // Still signed in on this browser: showing the sign-in page would be a lie.
+              toast((err as Error).message, 'bad');
+            }
           }}
           style={{ display: 'inline-block', marginTop: 8, fontSize: 'var(--fs-xs)', fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: 4, background: 'none', border: 0, padding: 0, cursor: 'pointer' }}
         >

@@ -121,6 +121,10 @@ export function SectionReportPage() {
     );
   const r = q.data;
   const below = r?.rows.filter((x) => x.below).length ?? 0;
+  // While another assignment loads, `r` is still the previous section's report (placeholder
+  // data). Acting on it would warn the new section with the old count, or message a student
+  // from the wrong list, so the actions wait for the real data.
+  const stale = q.isPlaceholderData;
 
   return (
     <>
@@ -148,9 +152,9 @@ export function SectionReportPage() {
             <button
               type="button"
               className="btn btn-p"
-              disabled={!current || !below || warn.isPending}
+              disabled={!current || !below || warn.isPending || stale}
               onClick={async () => {
-                if (!current || !r) return;
+                if (!current || !r || stale) return;
                 const ok = await confirm({
                   title: `Warn ${below} student${below === 1 ? '' : 's'}?`,
                   body: `Everyone below ${r.limit}% in ${current.label} gets a notification with how many classes they need. Each student is warned at most once a day.`,
@@ -363,8 +367,12 @@ export function SectionReportPage() {
                           <button
                             type="button"
                             className="btn btn-g btn-xs"
-                            disabled={message.isPending}
-                            onClick={() => message.mutate(s.studentId)}
+                            disabled={message.isPending || stale}
+                            onClick={() =>
+                              message.mutate(s.studentId, {
+                                onError: (e) => toast((e as Error).message, 'bad'),
+                              })
+                            }
                             aria-label={`Message ${s.name}`}
                           >
                             Message

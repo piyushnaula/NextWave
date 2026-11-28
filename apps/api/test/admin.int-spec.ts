@@ -323,17 +323,19 @@ describe('approvals, roles, blocking, mismatch', () => {
     expect(twice.status).toBe(404);
   });
 
-  it('role change invalidates the user’s live tokens; section move updates membership', async () => {
+  it('section move updates membership and keeps the session; a staff role change invalidates live tokens', async () => {
     const s = await createUser(prisma, org.org.id, { email: 'aman.rawat@gehu.ac.in', sectionId: org.secA.id });
     const { token } = await login(app, s.email);
     await asAdmin(http().patch(`/api/v1/admin/users/${s.id}`)).send({ sectionId: org.secB.id }).expect(200);
     expect(await prisma.unitMember.findFirst({ where: { userId: s.id } })).toMatchObject({ unitId: org.secB.id });
     await http().get('/api/v1/me').set('Authorization', `Bearer ${token}`).expect(200);
-    await asAdmin(http().patch(`/api/v1/admin/users/${s.id}`)).send({ role: 'FACULTY' }).expect(200);
-    await http().get('/api/v1/me').set('Authorization', `Bearer ${token}`).expect(401);
-    const u = await prisma.user.findUniqueOrThrow({ where: { id: s.id } });
-    expect(u).toMatchObject({ role: 'FACULTY', roleOverridden: true });
-    expect(await prisma.unitMember.count({ where: { userId: s.id, memberRole: 'STUDENT' } })).toBe(0);
+    // Role changes stay inside the staff category (student ↔ staff: see staff-accounts.int-spec).
+    const f = await createUser(prisma, org.org.id, { email: 'meera.joshi@gehu.ac.in', role: 'FACULTY' });
+    const staff = await login(app, f.email);
+    await asAdmin(http().patch(`/api/v1/admin/users/${f.id}`)).send({ role: 'ADMIN' }).expect(200);
+    await http().get('/api/v1/me').set('Authorization', `Bearer ${staff.token}`).expect(401);
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: f.id } })).toMatchObject({ role: 'ADMIN', roleOverridden: true });
+    expect(await prisma.auditLog.count({ where: { action: 'user.role', entityId: f.id } })).toBe(1);
   });
 
   it('head role needs a course; admins cannot demote themselves', async () => {

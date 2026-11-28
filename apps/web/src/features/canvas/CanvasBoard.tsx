@@ -9,13 +9,15 @@ import type {
 import { changedSince, mergeRemote } from '@nextwave/canvas-core';
 import type { CanvasElement, CanvasMode, CanvasState, CanvasUpdateAck } from '@nextwave/shared';
 import { Ev, withUsableIndex } from '@nextwave/shared';
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { emitAck, getSocket } from '../../lib/socket';
 import {
   absorbAsBaseline,
+  backoffMs,
   colorFor,
   firstName,
   isUserAction,
+  keepOnRejoin,
   LocalElement,
   prepareChanges,
   splitSupported,
@@ -25,8 +27,26 @@ const SEND_EVERY_MS = 50;
 const POINTER_EVERY_MS = 50;
 /** A cursor that has not moved for this long disappears. */
 const CURSOR_IDLE_MS = 5000;
-/** After the server drops a burst (rate limit), try again this much later. */
+/** After the server drops a burst (rate limit), try again this much later… */
 const RETRY_AFTER_MS = 1000;
+/** …doubling up to this, and after this many failures in a row wait for the next change. */
+const RETRY_MAX_MS = 15_000;
+const FLUSH_MAX_RETRIES = 8;
+/** canvas:join retries (same backoff); the error screen shows from the second failure. */
+const JOIN_TRIES_BEFORE_ERROR = 2;
+const JOIN_MAX_TRIES = 6;
+/** "Join the canvas first" answered by a re-join at most this often in a row. */
+const REJOIN_MAX = 3;
+/** Join errors that trying again cannot fix. */
+const JOIN_FINAL = new Set(['FEATURE_DISABLED', 'FORBIDDEN', 'VALIDATION']);
+
+/** The element the user has in hand right now (typing, drawing, resizing or dragging it). */
+function editingIdOf(st: AppState): string | null {
+  const dragged = st.selectedElementsAreBeingDragged
+    ? (Object.keys(st.selectedElementIds)[0] ?? null)
+    : null;
+  return st.editingTextElement?.id ?? st.newElement?.id ?? st.resizingElement?.id ?? dragged;
+}
 /** A background change reverted this often to the same server version is left alone (no loop). */
 const QUARANTINE_AFTER = 3;
 const QUARANTINE_WINDOW_MS = 5000;
@@ -80,7 +100,8 @@ interface Props {
   onSelect: (s: Selected | null) => void;
   onToast: (t: BoardToast) => void;
   onHandle?: (h: BoardHandle) => void;
-  onError: (message: string) => void;
+  /** null = the board is reachable again (clears an earlier error). */
+  onError: (message: string | null) => void;
   /** Active Excalidraw tool (for our own tool rail). */
   onTool?: (tool: string) => void;
 }
@@ -128,6 +149,21 @@ export default function CanvasBoard({
   /** When the last full state arrived, and the user's last pointer/key input on the board. */
   const loadedAt = useRef(0);
   const lastInputAt = useRef(0);
+  /** Remote changes held back because I was editing that element; taken when the edit ends. */
+  const deferred = useRef(new Set<string>());
+  /** Sends that failed in a row (backoff, "not saved" status) and re-joins asked by flush. */
+  const failures = useRef(0);
+  const rejoins = useRef(0);
+  /** Set by the join effect: flush asks for a re-join when the server says we are not on the board. */
+  const joinRef = useRef<() => void>(() => undefined);
+  /** True once the board is unmounted: late acks must not touch Excalidraw or start timers. */
+  const gone = useRef(false);
+  const flushRef = useRef<() => void>(() => undefined);
+
+  const scheduleFlush = useCallback((ms: number) => {
+    if (gone.current) return;
+    if (!sendTimer.current) sendTimer.current = setTimeout(() => flushRef.current(), ms);
+  }, []);
 
   const publish = useCallback((patch: Partial<BoardInfo>) => {
     if (!info.current) return;
@@ -146,18 +182,28 @@ export default function CanvasBoard({
     publish({ counts });
   }, [publish]);
 
-  /** Records server copies. `exact` resets the echo guard to this version (used after a revert). */
-  const remember = useCallback((els: readonly CanvasElement[], exact = false) => {
-    for (const e of els) {
-      server.current.set(e.id, Object.freeze(own(e)));
-      const owner = (e.customData as { authorId?: unknown } | null | undefined)?.authorId;
-      if (typeof owner === 'string') owners.current.set(e.id, owner);
-      known.current.set(
-        e.id,
-        exact ? e.version : Math.max(known.current.get(e.id) ?? -1, e.version),
-      );
-    }
-  }, []);
+  /**
+   * Records server copies. `exact` resets the echo guard to this version (used after a revert).
+   * `onScreen` lists the elements that really went into the scene: the echo guard moves only for
+   * those. Raising it for a remote copy the merge skipped (I was editing the element, or mine was
+   * not older) told changedSince "nothing to send" for an element whose local content the server
+   * never saw, so later edits to it were silently never sent.
+   */
+  const remember = useCallback(
+    (els: readonly CanvasElement[], exact = false, onScreen?: ReadonlySet<string>) => {
+      for (const e of els) {
+        server.current.set(e.id, Object.freeze(own(e)));
+        const owner = (e.customData as { authorId?: unknown } | null | undefined)?.authorId;
+        if (typeof owner === 'string') owners.current.set(e.id, owner);
+        if (onScreen && !onScreen.has(e.id)) continue;
+        known.current.set(
+          e.id,
+          exact ? e.version : Math.max(known.current.get(e.id) ?? -1, e.version),
+        );
+      }
+    },
+    [],
+  );
 
   /**
    * Applies server elements to the scene without echoing them back or touching what I am editing.
@@ -167,38 +213,62 @@ export default function CanvasBoard({
   const applyRemote = useCallback(
     (incoming: readonly CanvasElement[], force = false) => {
       const els = incoming.map(withUsableIndex);
-      remember(els, force);
-      const api = apiRef.current;
+      const api = gone.current ? null : apiRef.current;
       if (api) {
-        const st = api.getAppState();
-        const dragged = st.selectedElementsAreBeingDragged
-          ? (Object.keys(st.selectedElementIds)[0] ?? null)
-          : null;
-        const editingId =
-          st.editingTextElement?.id ?? st.newElement?.id ?? st.resizingElement?.id ?? dragged;
+        const editingId = editingIdOf(api.getAppState());
         const local = api.getSceneElementsIncludingDeleted() as unknown as Scene;
         const fresh = els.map(own) as unknown as Scene;
-        const { elements } = mergeRemote(local, fresh, { editingId, force });
+        const { elements, applied } = mergeRemote(local, fresh, { editingId, force });
+        const onScreen = new Set(applied.map((e) => e.id));
+        // Echo guard first, scene second (or the scene change would be sent straight back).
+        remember(els, force, onScreen);
+        // Held back while I edit it: flush takes the server's copy once I let go. Skipped because
+        // mine is not older: nothing to do here - mine is above the echo guard and gets sent, the
+        // server judges it and answers with a revert if it lost.
+        for (const e of els) if (!onScreen.has(e.id) && e.id === editingId) deferred.current.add(e.id);
         api.updateScene({ elements: elements as never, captureUpdate: CaptureUpdateAction.NEVER });
-      }
+        if (deferred.current.size) scheduleFlush(SEND_EVERY_MS);
+      } else remember(els, force);
       recount();
     },
-    [remember, recount],
+    [remember, recount, scheduleFlush],
   );
 
-  // Join (and re-join after every reconnect): the full state from the server replaces ours.
+  // Join (and re-join after every reconnect). The first full state is the scene; later ones are
+  // merged with what was drawn in the meantime (keepOnRejoin).
   useEffect(() => {
     const s = getSocket();
     let alive = true;
-    const join = () =>
+    let tries = 0;
+    let seq = 0;
+    let joining = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const join = () => {
+      clearTimeout(retry);
+      const mine = ++seq;
+      joining = true;
       void emitAck<CanvasState>(Ev.canvasJoin, { meetingId })
         .then((raw) => {
           if (!alive) return;
+          if (mine === seq) joining = false;
+          tries = 0;
+          failures.current = 0;
           // One malformed z-order key would keep Excalidraw on "Loading scene…" for good.
           const st: CanvasState = { ...raw, elements: raw.elements.map(withUsableIndex) };
+          const api = apiRef.current;
+          // Unsent local work (drawn while offline) is kept and sent by the next flush.
+          const kept = api
+            ? keepOnRejoin(
+                api.getSceneElementsIncludingDeleted() as unknown as Scene,
+                new Map(st.elements.map((e) => [e.id, e])),
+                server.current,
+                me,
+              )
+            : [];
           known.current = new Map();
           server.current = new Map();
           owners.current = new Map();
+          deferred.current = new Set();
           remember(st.elements, true);
           info.current = {
             mode: st.mode,
@@ -209,30 +279,60 @@ export default function CanvasBoard({
             hostName: st.hostName,
             title: st.title,
             lastClear: st.lastClear,
-            status: 'synced',
+            status: kept.length ? 'syncing' : 'synced',
             counts: {},
           };
-          loadedAt.current = Date.now();
+          // With kept work the settle window must not restart: it would absorb that work as
+          // "Excalidraw tidying up" (absorbAsBaseline) instead of sending it.
+          if (!kept.length) loadedAt.current = Date.now();
           setInitial((prev) => prev ?? st);
-          apiRef.current?.updateScene({
-            elements: st.elements.map(own) as never,
+          const fresh = st.elements.map(own);
+          api?.updateScene({
+            elements: (kept.length
+              ? mergeRemote(kept, fresh as unknown as Scene).elements
+              : fresh) as never,
             captureUpdate: CaptureUpdateAction.NEVER,
           });
           recount();
+          // A join that works clears an earlier "canvas not available" (it used to stay for good).
+          cb.current.onError(null);
+          if (kept.length) scheduleFlush(SEND_EVERY_MS);
         })
-        .catch((e: Error) => alive && cb.current.onError(e.message));
+        .catch((e: Error & { code?: string }) => {
+          if (!alive) return;
+          if (mine === seq) joining = false;
+          const final = JOIN_FINAL.has(e.code ?? '');
+          // Socket down: nothing to retry now, the 'connect' handler joins again.
+          if (!final && !s.connected) return;
+          tries++;
+          if (final || tries >= JOIN_TRIES_BEFORE_ERROR) cb.current.onError(e.message);
+          if (!final && tries < JOIN_MAX_TRIES)
+            retry = setTimeout(join, backoffMs(tries, RETRY_AFTER_MS, RETRY_MAX_MS));
+        });
+    };
+    const onConnect = () => {
+      tries = 0;
+      join();
+    };
+    // For flush ("Join the canvas first"): one join at a time is enough.
+    joinRef.current = () => {
+      if (!joining) join();
+    };
     if (s.connected) join();
     const onDisconnect = () => publish({ status: 'offline' });
-    s.on('connect', join);
+    s.on('connect', onConnect);
     s.on('disconnect', onDisconnect);
     return () => {
       alive = false;
-      s.off('connect', join);
+      clearTimeout(retry);
+      joinRef.current = () => undefined;
+      s.off('connect', onConnect);
       s.off('disconnect', onDisconnect);
       // Off the canvas view: stop receiving board traffic (the next join brings the full state).
+      // The last unsent changes were emitted just before this by the layout cleanup below.
       emitAck(Ev.canvasLeave, { meetingId }).catch(() => undefined);
     };
-  }, [meetingId, remember, recount, publish]);
+  }, [meetingId, me, remember, recount, publish, scheduleFlush]);
 
   // Live events from the board room.
   useEffect(() => {
@@ -336,16 +436,23 @@ export default function CanvasBoard({
     api.updateScene({ collaborators: map, captureUpdate: CaptureUpdateAction.NEVER });
   };
 
-  const scheduleFlush = useCallback((ms: number) => {
-    if (!sendTimer.current) sendTimer.current = setTimeout(() => flushRef.current(), ms);
-  }, []);
-
   /** Sends what changed since the last flush (spec §12.5 client steps 3–6). */
   const flush = useCallback(() => {
     sendTimer.current = null;
     const api = apiRef.current;
     const i = info.current;
     if (!api || !i) return;
+    if (deferred.current.size) {
+      // Remote changes that waited for my edit to end: take the server's copy now. If mine is
+      // the newer one nothing is applied and it goes out below, for the server to judge.
+      const editing = editingIdOf(api.getAppState());
+      const due = [...deferred.current].filter((id) => id !== editing);
+      for (const id of due) deferred.current.delete(id);
+      const copies = due
+        .map((id) => server.current.get(id))
+        .filter((e): e is CanvasElement => !!e);
+      if (copies.length) applyRemote(copies);
+    }
     const scene = api.getSceneElementsIncludingDeleted() as unknown as Scene;
     const { ok: changed, unsupported } = splitSupported(changedSince(scene, known.current));
     if (unsupported.length) {
@@ -405,15 +512,25 @@ export default function CanvasBoard({
     if (!send.length) return;
     for (const e of send) if (!server.current.has(e.id)) owners.current.set(e.id, me);
     // Not yet confirmed: if the send fails we fall back to the server version so it goes again.
-    const retry = () => {
+    const unsend = () => {
       for (const e of send) known.current.set(e.id, server.current.get(e.id)?.version ?? -1);
-      scheduleFlush(RETRY_AFTER_MS);
+      failures.current++;
+    };
+    // Retries back off (1 s, 2 s, 4 s … 15 s) and stop after a while: it used to be once a second
+    // for ever. The changes stay pending and go out with the next change or re-join.
+    const retry = () => {
+      unsend();
+      if (failures.current <= FLUSH_MAX_RETRIES)
+        scheduleFlush(backoffMs(failures.current, RETRY_AFTER_MS, RETRY_MAX_MS));
     };
     inFlight.current++;
     publish({ status: 'syncing' });
     void emitAck<CanvasUpdateAck>(Ev.canvasUpdate, { meetingId, elements: send })
       .then((ack) => {
+        if (gone.current) return;
         if (ack.dropped) return retry();
+        failures.current = 0;
+        rejoins.current = 0;
         const sent = new Map(send.map((e) => [e.id, e]));
         remember(ack.accepted.map((a) => sent.get(a.id)).filter((e): e is CanvasElement => !!e));
         if (ack.accepted.length)
@@ -429,7 +546,19 @@ export default function CanvasBoard({
         recount();
       })
       .catch((e: Error & { code?: string }) => {
-        if (e.code === 'VALIDATION') {
+        if (gone.current) return;
+        if (e.code === 'NOT_FOUND') {
+          // "Join the canvas first": this socket is no longer in the board room (the server
+          // restarted or dropped it). Sending again cannot work; join again instead - the join
+          // keeps what is not saved and sends it. Capped so a board that is really gone ends in
+          // a message, not a loop of full-board loads.
+          unsend();
+          if (rejoins.current++ < REJOIN_MAX) joinRef.current();
+          else
+            cb.current.onError(
+              'The board lost its link to the class. Go back to video and open the canvas again.',
+            );
+        } else if (e.code === 'VALIDATION') {
           // The server refused the whole message (too large): take the server copies back.
           applyRemote(
             send.map(
@@ -445,11 +574,28 @@ export default function CanvasBoard({
       })
       .finally(() => {
         inFlight.current--;
-        if (!inFlight.current) publish({ status: getSocket().connected ? 'synced' : 'offline' });
+        if (inFlight.current) return;
+        // Not "synced" while sends keep failing: the student view shows "not saved yet" then.
+        const failing = failures.current;
+        publish({
+          status:
+            !getSocket().connected || failing >= 2 ? 'offline' : failing ? 'syncing' : 'synced',
+        });
       });
   }, [me, meetingId, applyRemote, remember, publish, recount, scheduleFlush]);
-  const flushRef = useRef(flush);
   flushRef.current = flush;
+
+  // Leaving the board: drop the pending timer and send what it was waiting to send. This must be
+  // a layout cleanup - it runs before Excalidraw unmounts and empties its scene, and before the
+  // join effect's cleanup emits canvas:leave (the socket keeps that order).
+  useLayoutEffect(() => {
+    gone.current = false;
+    return () => {
+      if (sendTimer.current) clearTimeout(sendTimer.current);
+      flush();
+      gone.current = true;
+    };
+  }, [flush]);
 
   const updateTag = useCallback(
     (appState: AppState) => {

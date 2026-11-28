@@ -54,7 +54,7 @@ echo "Stopping API and worker…"
 $COMPOSE stop api worker nginx
 
 echo "Restoring…"
-$COMPOSE exec -T postgres pg_restore -U nextwave -d nextwave --clean --if-exists --no-owner --no-privileges --exit-on-error < "$TMP"
+$COMPOSE exec -T postgres pg_restore -U nextwave -d nextwave --clean --if-exists --no-owner --no-privileges --exit-on-error --single-transaction < "$TMP"
 
 echo "Applying any newer migrations, then starting again…"
 $COMPOSE run --rm migrate

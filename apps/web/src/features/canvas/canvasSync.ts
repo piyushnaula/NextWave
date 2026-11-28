@@ -95,6 +95,34 @@ export function absorbAsBaseline(loadedAt: number, lastInputAt: number, now: num
   return lastInputAt < loadedAt && now - loadedAt < SETTLE_MS;
 }
 
+/**
+ * After a reconnect the server sends the whole board again. Replacing the scene with it wiped
+ * whatever was drawn while offline. These local elements survive the re-join, and the next flush
+ * sends them:
+ * - never seen by the server (not in the new state and not in what it had told us before):
+ *   drawn while offline, or sent in a message that got lost;
+ * - mine and newer than the server's copy: my own unsent edit or erase.
+ * Everything else takes the server's copy - other people's drawings we edited offline, and
+ * elements the server had before but no longer lists, cannot be told from stale data here.
+ */
+export function keepOnRejoin<L extends { id: string; version: number }>(
+  local: readonly L[],
+  fresh: ReadonlyMap<string, CanvasElement>,
+  before: ReadonlyMap<string, CanvasElement>,
+  me: string,
+): L[] {
+  return local.filter((l) => {
+    const s = fresh.get(l.id);
+    if (!s) return !before.has(l.id);
+    const owner = (s.customData as { authorId?: unknown } | null | undefined)?.authorId;
+    return owner === me && l.version > s.version;
+  });
+}
+
+/** Delay before retry number `n` (1-based): doubles from `baseMs`, never above `maxMs`. */
+export const backoffMs = (n: number, baseMs: number, maxMs: number) =>
+  Math.min(baseMs * 2 ** Math.max(0, n - 1), maxMs);
+
 const SUPPORTED = new Set<string>(CANVAS_ELEMENT_TYPES);
 
 /**

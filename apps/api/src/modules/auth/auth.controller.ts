@@ -6,11 +6,12 @@ import {
   otpResendSchema,
   otpVerifySchema,
   resetStartSchema,
+  setInitialPasswordSchema,
   signupStartSchema,
 } from '@nextwave/shared';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { AuthUser, CurrentUser, Public } from '../../common/decorators/auth.decorators';
+import { AllowPasswordChange, AuthUser, CurrentUser, Public } from '../../common/decorators/auth.decorators';
 import { ZodPipe } from '../../common/pipes/zod.pipe';
 import { AuthService } from './auth.service';
 import { SessionService } from './session.service';
@@ -26,30 +27,28 @@ export class AuthController {
   @Post('signup/start')
   @HttpCode(202)
   async signupStart(@Body(new ZodPipe(signupStartSchema)) body: z.infer<typeof signupStartSchema>, @Req() req: Request) {
-    await this.auth.signupStart(body, req.ip ?? 'unknown');
-    return { ok: true };
+    return { ok: true, ...(await this.auth.signupStart(body, req.ip ?? 'unknown')) };
   }
 
   @Public()
   @Post('signup/verify')
   @HttpCode(200)
-  signupVerify(@Body(new ZodPipe(otpVerifySchema)) body: z.infer<typeof otpVerifySchema>) {
-    return this.auth.signupVerify(body.email, body.code);
+  signupVerify(@Body(new ZodPipe(otpVerifySchema)) body: z.infer<typeof otpVerifySchema>, @Req() req: Request) {
+    return this.auth.signupVerify(body.email, body.code, body.flowId, req.ip ?? 'unknown');
   }
 
   @Public()
   @Post('password-reset/start')
   @HttpCode(202)
   async resetStart(@Body(new ZodPipe(resetStartSchema)) body: z.infer<typeof resetStartSchema>, @Req() req: Request) {
-    await this.auth.resetStart(body, req.ip ?? 'unknown');
-    return { ok: true };
+    return { ok: true, ...(await this.auth.resetStart(body, req.ip ?? 'unknown')) };
   }
 
   @Public()
   @Post('password-reset/verify')
   @HttpCode(200)
-  async resetVerify(@Body(new ZodPipe(otpVerifySchema)) body: z.infer<typeof otpVerifySchema>) {
-    await this.auth.resetVerify(body.email, body.code);
+  async resetVerify(@Body(new ZodPipe(otpVerifySchema)) body: z.infer<typeof otpVerifySchema>, @Req() req: Request) {
+    await this.auth.resetVerify(body.email, body.code, body.flowId, req.ip ?? 'unknown');
     return { ok: true };
   }
 
@@ -84,11 +83,20 @@ export class AuthController {
     this.sessions.clearCookie(res);
   }
 
+  @AllowPasswordChange()
   @Post('logout-all')
   @HttpCode(204)
   async logoutAll(@CurrentUser() user: AuthUser, @Res({ passthrough: true }) res: Response) {
     await this.sessions.revokeAllForUser(user.id);
     this.sessions.clearCookie(res);
+  }
+
+  /** Temporary password → permanent password (first sign-in of an admin-created staff account). */
+  @AllowPasswordChange()
+  @Post('password/initial')
+  @HttpCode(200)
+  setInitial(@CurrentUser() user: AuthUser, @Body(new ZodPipe(setInitialPasswordSchema)) body: z.infer<typeof setInitialPasswordSchema>) {
+    return this.auth.setInitialPassword(user.id, user.sessionId, body.currentPassword, body.newPassword);
   }
 
   @Post('password/change/start')

@@ -308,7 +308,12 @@ function TeachersCard({ unit }: { unit: UnitDetail }) {
     onSuccess: () => (toast('Assigned. They now moderate the section chat.'), setTeacherId(''), setSubjectId(''), refresh()),
     onError: (e) => toast(e.message, 'bad'),
   });
-  const remove = useMutation({ mutationFn: (aid: string) => api(`/admin/units/${unit.id}/teachers/${aid}`, { method: 'DELETE' }), onSuccess: refresh });
+  const remove = useMutation({
+    mutationFn: (aid: string) => api(`/admin/units/${unit.id}/teachers/${aid}`, { method: 'DELETE' }),
+    onSuccess: refresh,
+    // Without this a refused removal looked like a button that does nothing.
+    onError: (e) => toast(e.message, 'bad'),
+  });
 
   return (
     <section className="card" style={{ overflow: 'hidden' }}>
@@ -396,6 +401,9 @@ function TimetableCard({ unit }: { unit: UnitDetail }) {
       for (const sid of ids) await api(`/admin/units/${unit.id}/timetable/${sid}`, { method: 'DELETE' });
     },
     onSuccess: refresh,
+    // One row here is several slots (one per day), removed one by one: a failure part-way
+    // leaves some removed, so reload the list as well as reporting it.
+    onError: (e) => (toast(`Could not remove the whole timetable entry: ${e.message}`, 'bad'), refresh()),
   });
   return (
     <section className="card" style={{ padding: 20 }}>
@@ -417,7 +425,7 @@ function TimetableCard({ unit }: { unit: UnitDetail }) {
                     {t.mode === 'ONLINE' ? 'meeting' : t.teacher}
                   </td>
                   <td style={{ textAlign: 'right' }}>
-                    <button type="button" className="btn btn-g btn-sm" onClick={() => remove.mutate(t.ids)} aria-label={`Remove ${t.subject} ${t.daysLabel}`}>
+                    <button type="button" className="btn btn-g btn-sm" disabled={remove.isPending} onClick={() => remove.mutate(t.ids)} aria-label={`Remove ${t.subject} ${t.daysLabel}`}>
                       Remove
                     </button>
                   </td>

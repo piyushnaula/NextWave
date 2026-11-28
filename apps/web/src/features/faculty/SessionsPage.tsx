@@ -73,6 +73,8 @@ export function SessionsPage() {
       setSel({});
       void qc.invalidateQueries({ queryKey: ['att'] });
       void qc.invalidateQueries({ queryKey: ['badges'] });
+      // The home page's "to review" list is built from the same sessions.
+      void qc.invalidateQueries({ queryKey: ['faculty-dashboard'] });
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : 'Could not finalize.', 'bad'),
   });

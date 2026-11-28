@@ -200,6 +200,8 @@ export class MessagesService implements OnApplicationShutdown {
 
   /** Reconnect: everything after each client cursor, in order (bounded per conversation). */
   async sync(user: AuthUser, cursors: { conversationId: string; lastSeq: number }[]) {
+    // Each call can read 200 messages per conversation: a real client syncs on reconnect, not in a loop.
+    await this.rate.enforce(`chat:sync:${user.id}`, 30, 60, 'Too many refreshes. Wait a moment.');
     const ids = [...new Set(cursors.map((c) => c.conversationId))];
     const mine = await this.prisma.conversationMember.findMany({
       where: { userId: user.id, removedAt: null, conversationId: { in: ids } },

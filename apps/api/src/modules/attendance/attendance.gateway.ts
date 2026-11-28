@@ -20,7 +20,7 @@ export class AttendanceGateway {
   subscribe(@ConnectedSocket() client: AuthedSocket, @MessageBody() payload: unknown) {
     return handleWs(client, subscribeSchema, payload, async (user, { sessionId }) => {
       const s = await this.prisma.attendanceSession.findUnique({ where: { id: sessionId }, select: { teacherId: true, sectionId: true } });
-      const allowed = !!s && (s.teacherId === user.id || (user.role === 'HEAD' && (await this.org.canManageSection(user.id, 'HEAD', s.sectionId))));
+      const allowed = !!s && (s.teacherId === user.id || (await this.org.isHeadOfSection(user.id, user.role, s.sectionId)));
       if (!allowed) throw AppError.notFound('Session not found.');
       await client.join(Rooms.attendanceTeacher(sessionId));
       return { joined: true };

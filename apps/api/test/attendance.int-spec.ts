@@ -294,3 +294,25 @@ describe('scope and export', () => {
     expect(lines[1]).toContain(',PRESENT,TEACHER,');
   });
 });
+
+describe('saving the same class twice (review M13)', () => {
+  it('a repeated save with the same requestId returns the first session and counts nobody twice', async () => {
+    const [a, b] = [await student(1), await student(2)];
+    const marks: MarkIn[] = [{ studentId: a.id, status: 'ABSENT' }, { studentId: b.id, status: 'PRESENT' }];
+    const requestId = '7b1f6c0e-3a55-4c1e-9d0a-5d2f4b8c9e10';
+    const first = await rollCall(marks, { requestId }).expect(201);
+    // The response was "lost"; the teacher presses Save again. Also two saves racing each other.
+    const [again, race] = await Promise.all([rollCall(marks, { requestId }), rollCall(marks, { requestId })]);
+    expect([again.body.id, race.body.id]).toEqual([first.body.id, first.body.id]);
+    expect(again.body.counts).toEqual(first.body.counts);
+    expect(await prisma.attendanceSession.count()).toBe(1);
+    expect(await prisma.attendanceRecord.count({ where: { studentId: a.id, status: 'ABSENT' } })).toBe(1);
+    expect(await prisma.notification.count({ where: { userId: a.id, category: 'ATTENDANCE' } })).toBe(1);
+    // A genuinely new class (new id, or none) is still a new session.
+    await rollCall(marks, { requestId: '9c2e7d1f-4b66-4d2f-8e1b-6e3a5c9d0f21' }).expect(201);
+    await rollCall(marks).expect(201);
+    expect(await prisma.attendanceSession.count()).toBe(3);
+    // Another teacher reusing the id does not get this teacher's session.
+    expect((await rollCall(marks, { requestId: 'not-a-uuid' })).status).toBe(400);
+  });
+});

@@ -14,9 +14,10 @@ export class MeService {
     private readonly org: OrgQueryService,
   ) {}
 
-  static accountState(u: { status: string; onboardedAt: Date | null; idMismatch: boolean }): AccountState {
+  static accountState(u: { status: string; onboardedAt: Date | null; idMismatch: boolean; mustChangePassword?: boolean }): AccountState {
     if (u.status === 'BLOCKED') return 'BLOCKED';
     if (u.status === 'PENDING') return 'PENDING';
+    if (u.mustChangePassword) return 'PASSWORD_CHANGE';
     if (!u.onboardedAt) return 'ONBOARDING';
     if (u.idMismatch) return 'ID_MISMATCH';
     return 'ACTIVE';
@@ -28,7 +29,8 @@ export class MeService {
       u.role === 'STUDENT' ? this.org.studentSection(u.id) : Promise.resolve(null),
       this.prisma.unitMember.findMany({ where: { userId, memberRole: 'HEAD' }, include: { unit: true } }),
     ]);
-    const active = u.status === 'ACTIVE';
+    // A temporary-password session can do nothing but set a password (the guard enforces it).
+    const active = u.status === 'ACTIVE' && !u.mustChangePassword;
     return {
       id: u.id,
       email: u.email,

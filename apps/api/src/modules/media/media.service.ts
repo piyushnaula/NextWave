@@ -34,6 +34,11 @@ export const toMediaInfo = (m: Media): MediaInfo => ({
  * READY. The check is a HEAD plus a 16-byte ranged GET, cheap enough to run inline so the
  * composer gets an immediate answer instead of polling a worker job.
  */
+/** Shown in the page (inline); SVG is deliberately absent because it can carry scripts. */
+const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/mp4']);
+/** What a store reports when the uploader sent no usable type; harmless because the response type is forced. */
+const GENERIC_TYPES = new Set(['application/octet-stream', 'binary/octet-stream']);
+
 @Injectable()
 export class MediaService {
   private readonly access = new Map<MediaPurpose, MediaAccessCheck>();
@@ -77,24 +82,33 @@ export class MediaService {
     if (!m) throw AppError.notFound('File not found.');
     if (m.status !== 'UPLOADING') return toMediaInfo(m);
 
-    const head = await this.storage.head(m.storageKey);
+    if (!(await this.storage.head(m.storageKey))) throw AppError.conflict(ErrorCode.MEDIA_NOT_READY, 'The upload has not finished yet.');
+    // The upload link stays valid for a few minutes and its size is not signed, so the uploader
+    // could replace the object after it was checked. Move it FIRST to a key no client ever had a
+    // link for, then check and serve only that copy.
+    const finalKey = m.storageKey.replace(/^media\//, 'media/ready/');
+    await this.storage.move(m.storageKey, finalKey);
+    const head = await this.storage.head(finalKey);
     if (!head) throw AppError.conflict(ErrorCode.MEDIA_NOT_READY, 'The upload has not finished yet.');
+
     const { files } = await this.policy.get(user.orgId);
     let reason: string | null = null;
+    const storedType = head.contentType?.split(';')[0]?.trim().toLowerCase();
     if (head.size !== m.sizeBytes) reason = 'size differs from what was declared';
     else if (head.size > files.maxSizeMb * 1024 * 1024) reason = 'file too large';
+    else if (storedType && storedType !== m.mimeType && !GENERIC_TYPES.has(storedType)) reason = 'uploaded with a different content type';
     else {
-      const first = await this.storage.getBuffer(m.storageKey, `bytes=0-${SNIFF_BYTES - 1}`);
+      const first = await this.storage.getBuffer(finalKey, `bytes=0-${SNIFF_BYTES - 1}`);
       const kind = FILE_KINDS[fileExtension(m.fileName)];
       const matches = !!kind && kind.magic.some((sig) => sig.bytes.every((b, i) => first[sig.offset + i] === b));
       if (!matches) reason = 'content does not match the file type';
     }
     if (reason) {
-      await this.storage.delete(m.storageKey).catch(() => undefined);
-      const blocked = await this.prisma.media.update({ where: { id }, data: { status: 'BLOCKED', blockedReason: reason } });
+      await this.storage.delete(finalKey).catch(() => undefined);
+      const blocked = await this.prisma.media.update({ where: { id }, data: { status: 'BLOCKED', blockedReason: reason, storageKey: finalKey } });
       throw AppError.unprocessable(ErrorCode.FILE_TYPE_BLOCKED, `File rejected: ${reason}.`, toMediaInfo(blocked));
     }
-    const ready = await this.prisma.media.update({ where: { id }, data: { status: 'READY' } });
+    const ready = await this.prisma.media.update({ where: { id }, data: { status: 'READY', storageKey: finalKey } });
     return toMediaInfo(ready);
   }
 
@@ -104,8 +118,10 @@ export class MediaService {
     if (!m || m.status !== 'READY') throw AppError.notFound('File not found.');
     const allowed = m.ownerId === user.id || (await this.access.get(m.purpose)?.(user, m)) === true;
     if (!allowed) throw AppError.notFound('File not found.');
-    const inline = m.mimeType.startsWith('image/') || m.mimeType === 'video/mp4';
-    const url = await this.storage.presignGet(m.storageKey, { fileName: m.fileName, inline, expiresInS: DOWNLOAD_URL_TTL_S });
+    // Only types a browser shows passively open inline; everything else downloads. The response
+    // type is always the one we verified, never the one the uploader sent to storage.
+    const inline = INLINE_TYPES.has(m.mimeType);
+    const url = await this.storage.presignGet(m.storageKey, { fileName: m.fileName, inline, expiresInS: DOWNLOAD_URL_TTL_S, contentType: m.mimeType });
     return { url, expiresAt: new Date(Date.now() + DOWNLOAD_URL_TTL_S * 1000).toISOString() };
   }
 }

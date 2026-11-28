@@ -97,7 +97,7 @@ export function SessionSummaryPage() {
           >
             {share.isPending ? 'Posting…' : 'Copy summary to chat'}
           </button>
-          <button type="button" className="btn btn-p" onClick={() => void downloadFile(`/attendance/sessions/${v.id}/export.csv`, filename)}>
+          <button type="button" className="btn btn-p" onClick={() => void downloadFile(`/attendance/sessions/${v.id}/export.csv`, filename).catch((e: Error) => toast(e.message, 'bad'))}>
             Download CSV
           </button>
         </div>

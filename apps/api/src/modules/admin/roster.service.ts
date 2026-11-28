@@ -1,11 +1,12 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
-import { courseChainLabel, ErrorCode, Ev, normalizeEmail, parseUniversityEmail, RosterPreviewRow, RosterRowStatus, RosterTotals, ROSTER_COLUMNS } from '@nextwave/shared';
+import { courseChainLabel, ErrorCode, Ev, normalizeEmail, parseUniversityEmail, roleCategory, RosterPreviewRow, RosterRowStatus, RosterTotals, ROSTER_COLUMNS } from '@nextwave/shared';
 import { Prisma, Role } from '@prisma/client';
 import { Queue } from 'bullmq';
 import Papa from 'papaparse';
 import { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../common/decorators/auth.decorators';
+import { toCsv } from '../../common/csv';
 import { AppError } from '../../common/errors/app-error';
 import { PrismaService, Tx } from '../../database/prisma.service';
 import { PolicyService } from '../../policy/policy.service';
@@ -42,6 +43,9 @@ interface UndoData {
  *  1. validate → every row checked, nothing written except the import record (dry run preview);
  *  2. commit  → background job applies valid + mismatch rows, reports progress, keeps undo data.
  * Role always comes from the roster; the email only gives the enrollment ID to cross-check.
+ * Students and staff are separate kinds of account (design 09): a row never turns one into the
+ * other, and staff rows only record placement (classes, head-of) — the account itself is created
+ * by an admin under Users › Add staff.
  */
 @Injectable()
 export class RosterService {
@@ -84,7 +88,8 @@ export class RosterService {
     const policy = await this.policies.get(actor.orgId);
     const lookup = await this.buildLookup(actor.orgId);
     const seen = new Map<string, number>();
-    const rows: StoredRow[] = parsed.data.map((raw, i) => this.checkRow(raw, i + 2, seen, lookup, policy));
+    const seenIds = new Map<string, number>();
+    const rows: StoredRow[] = parsed.data.map((raw, i) => this.checkRow(raw, i + 2, seen, seenIds, lookup, policy));
 
     const totals: RosterTotals = {
       rows: rows.length,
@@ -105,6 +110,7 @@ export class RosterService {
     const subjects = await this.prisma.subject.findMany({ where: { orgId } });
     const roster = await this.prisma.rosterEntry.findMany({ where: { orgId, enrollmentId: { not: null } }, select: { email: true, enrollmentId: true, sectionId: true } });
     const rosterSection = await this.prisma.rosterEntry.findMany({ where: { orgId }, select: { email: true, sectionId: true } });
+    const accounts = await this.prisma.user.findMany({ where: { orgId }, select: { email: true, role: true } });
     const keyOf = (s: string) => slug(s);
     // "B.Tech/ECE" → "b-tech/ece": the path form names a nested course unambiguously.
     const courseKey = (s: string) => s.split('/').map((p) => slug(p)).join('/');
@@ -148,13 +154,15 @@ export class RosterService {
     const enrollmentOwner = new Map(roster.map((r) => [r.enrollmentId!, r.email]));
     const sectionOf = new Map(rosterSection.map((r) => [r.email, r.sectionId]));
     const pathOf = new Map(units.map((u) => [u.id, u.path]));
-    return { findCourse, children, subjectByKey, enrollmentOwner, sectionOf, pathOf, keyOf };
+    const accountRole = new Map(accounts.map((a) => [a.email, a.role]));
+    return { findCourse, children, subjectByKey, enrollmentOwner, sectionOf, pathOf, keyOf, accountRole };
   }
 
   private checkRow(
     raw: Record<string, string>,
     line: number,
     seen: Map<string, number>,
+    seenIds: Map<string, number>,
     L: Awaited<ReturnType<RosterService['buildLookup']>>,
     policy: Awaited<ReturnType<PolicyService['get']>>,
   ): StoredRow {
@@ -172,6 +180,10 @@ export class RosterService {
     seen.set(email, line);
     if (!name) return bad('Name is missing.');
     if (!['student', 'faculty', 'head'].includes(role)) return bad('Role must be student, faculty or head. Admins are added by hand.');
+    // An existing account keeps its kind: a student never becomes staff, staff never become students.
+    const account = L.accountRole.get(email);
+    if (account && roleCategory(account) !== roleCategory(role.toUpperCase() as Role))
+      return bad(account === 'STUDENT' ? 'This email is a student account. A student cannot become staff.' : `This email is a staff account (${account.toLowerCase()}). Staff cannot become students.`);
 
     if (!get('course')) return bad('Course is missing.');
     const found = L.findCourse(get('course'), role === 'head');
@@ -217,6 +229,10 @@ export class RosterService {
     if (!/^\d{6,12}$/.test(enrollmentId)) return bad('Enrollment ID must be 6–12 digits.');
     const owner = L.enrollmentOwner.get(enrollmentId);
     if (owner && owner !== email) return bad(`Enrollment ID ${enrollmentId} already belongs to ${owner}.`);
+    // Two people in the same file with one ID: the second could never sign up (the ID is unique per account).
+    const firstId = seenIds.get(enrollmentId);
+    if (firstId) return bad(`Same enrollment ID as row ${firstId}.`);
+    seenIds.set(enrollmentId, line);
     const row: StoredRow = { ...base, unit: section.path, enrollmentId, sectionId: section.id };
     if (rowId && parsedEmail.enrollmentId && rowId !== parsedEmail.enrollmentId) {
       return { ...row, status: 'mismatch', notes: `Email says ${parsedEmail.enrollmentId}, row says ${rowId}. Imported and flagged.` };
@@ -244,7 +260,7 @@ export class RosterService {
     const r = await this.prisma.rosterImport.findUnique({ where: { id } });
     if (!r) throw AppError.notFound('Import not found.');
     const rows = (r.rows as unknown as StoredRow[]).filter((x) => x.status === 'invalid' || x.status === 'duplicate');
-    return Papa.unparse(rows.map((x) => ({ row: x.row, status: x.status, email: x.email, name: x.name, role: x.role, reason: x.notes })));
+    return toCsv(['row', 'status', 'email', 'name', 'role', 'reason'], rows.map((x) => [x.row, x.status, x.email, x.name, x.role, x.notes]));
   }
 
   // ───────────── phase 2: commit (job) ─────────────
@@ -256,7 +272,13 @@ export class RosterService {
     // Conditional transition: a double click cannot start two imports.
     const ok = await this.prisma.rosterImport.updateMany({ where: { id, status: 'VALIDATED' }, data: { status: 'COMMITTING' } });
     if (ok.count !== 1) throw AppError.conflict(ErrorCode.CONFLICT, 'This import was already started.');
-    await this.queue.add('commit', { importId: id, actorId: actor.id, orgId: actor.orgId }, { jobId: `roster-${id}`, attempts: 1 });
+    try {
+      await this.queue.add('commit', { importId: id, actorId: actor.id, orgId: actor.orgId }, { jobId: `roster-${id}`, attempts: 1 });
+    } catch (err) {
+      // The job never started: put the import back so the admin can press Import again.
+      await this.prisma.rosterImport.updateMany({ where: { id, status: 'COMMITTING' }, data: { status: 'VALIDATED' } });
+      throw err;
+    }
     return { ok: true };
   }
 
@@ -282,6 +304,8 @@ export class RosterService {
           },
           { timeout: 60_000 },
         );
+        // Saved after every chunk: if the worker dies mid-import, what was applied can still be undone.
+        await this.prisma.rosterImport.update({ where: { id: importId }, data: { undo: undo as unknown as Prisma.InputJsonValue } });
         this.realtime.toUser(actorId, Ev.rosterProgress, { importId, done: Math.min(i + CHUNK, rows.length), total: rows.length });
       }
       const result = { imported: rows.length, moved: undo.moves.length, flagged, activated: undo.activated.length, roleKept };
@@ -314,6 +338,9 @@ export class RosterService {
 
   private async applyRow(tx: Tx, orgId: string, importId: string, row: StoredRow, undo: UndoData, socketMoves: { userId: string; from: string | null; to: string; convFrom: string | null; convTo: string | null }[]) {
     const role = row.role.toUpperCase() as Role;
+    const user = await tx.user.findUnique({ where: { email: row.email } });
+    // Validation already refuses these rows; this covers an account created between preview and commit.
+    if (user && roleCategory(user.role) !== roleCategory(role)) return { userId: null, flagged: false, roleKept: true };
     const before = await tx.rosterEntry.findUnique({ where: { orgId_email: { orgId, email: row.email } } });
     undo.roster.push({ email: row.email, before: before ? (JSON.parse(JSON.stringify(before)) as Prisma.JsonValue) : null });
     const extra = role === 'FACULTY' ? { assignments: row.assignments } : role === 'HEAD' ? { headOf: row.courseId } : {};
@@ -323,18 +350,13 @@ export class RosterService {
       update: { name: row.name, enrollmentId: row.enrollmentId, role, sectionId: row.sectionId, importId, extra, active: true },
     });
 
-    const user = await tx.user.findUnique({ where: { email: row.email } });
     if (!user) return { userId: null, flagged: row.status === 'mismatch', roleKept: false };
 
-    let roleKept = false;
+    // The roster places people; it never changes an existing account's role (design 09). Before this
+    // rule a "faculty" row for an admin demoted that admin, even the only one. Staff roles are
+    // changed by hand under Users, where the change is checked and audited.
+    const roleKept = user.role !== role;
     const data: Prisma.UserUpdateInput = { name: row.name };
-    if (user.role !== role) {
-      if (user.roleOverridden) roleKept = true; // an admin set this role by hand; do not silently overwrite it
-      else {
-        undo.roles.push({ userId: user.id, before: user.role });
-        data.role = role;
-      }
-    }
     if (user.status === 'PENDING') {
       data.status = 'ACTIVE';
       undo.activated.push(user.id);
@@ -367,7 +389,7 @@ export class RosterService {
         socketMoves.push({ userId: user.id, from: current?.unitId ?? null, to: row.sectionId, convFrom, convTo });
       }
     }
-    if (role === 'FACULTY') {
+    if (role === 'FACULTY' && user.role !== 'ADMIN') {
       // The roster row is the admin's decision: it also grants the branch and the subject.
       // (Undo removes the classes; the qualifications stay, the admin can trim them on the profile.)
       await addQualificationsFor(tx, user.id, row.assignments);
@@ -384,7 +406,8 @@ export class RosterService {
         await this.sectionChat.addMember(tx, a.sectionId, user.id, 'MOD');
       }
     }
-    if (role === 'HEAD' && row.courseId) {
+    // Only someone who already is a head gets a course from the roster.
+    if (role === 'HEAD' && user.role === 'HEAD' && row.courseId) {
       const has = await tx.unitMember.findUnique({ where: { unitId_userId: { unitId: row.courseId, userId: user.id } } });
       if (!has) {
         await tx.unitMember.create({ data: { unitId: row.courseId, userId: user.id, memberRole: 'HEAD' } });
@@ -399,7 +422,9 @@ export class RosterService {
   async undoImport(actor: AuthUser, id: string) {
     const r = await this.prisma.rosterImport.findUnique({ where: { id } });
     if (!r) throw AppError.notFound('Import not found.');
-    if (r.status !== 'COMMITTED' && r.status !== 'FAILED') throw AppError.conflict(ErrorCode.CONFLICT, 'Only a finished import can be undone.');
+    // Still COMMITTING an hour after upload means the worker died: allow the undo of what it applied.
+    const stalled = r.status === 'COMMITTING' && Date.now() - r.createdAt.getTime() > 60 * 60_000;
+    if (r.status !== 'COMMITTED' && r.status !== 'FAILED' && !stalled) throw AppError.conflict(ErrorCode.CONFLICT, 'Only a finished import can be undone.');
     const newer = await this.prisma.rosterImport.count({ where: { status: 'COMMITTED', committedAt: { gt: r.committedAt ?? r.createdAt } } });
     if (newer) throw AppError.conflict(ErrorCode.CONFLICT, 'Undo the newer imports first (newest first).');
     const undo = (r.undo ?? {}) as unknown as UndoData;
@@ -452,6 +477,9 @@ export class RosterService {
       { timeout: 120_000 },
     );
     for (const ro of undo.roles ?? []) await this.tokens.revokeUser(ro.userId);
+    // People moved back must also leave the live rooms of the section they were moved out of.
+    for (const m of undo.moves ?? [])
+      await this.sectionChat.syncSockets(m.userId, { leaveSection: m.to, joinSection: m.from ?? undefined }).catch(() => undefined);
     await this.org.invalidateAll();
     return { ok: true };
   }

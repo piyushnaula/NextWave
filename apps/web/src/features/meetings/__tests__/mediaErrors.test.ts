@@ -1,4 +1,4 @@
-import { mediaErrorMessage } from '../mediaErrors';
+import { disconnectMessage, isExpectedDisconnect, mediaErrorMessage } from '../mediaErrors';
 
 const err = (name: string, message = '') => Object.assign(new Error(message), { name });
 
@@ -19,5 +19,22 @@ describe('mediaErrorMessage', () => {
     expect(mediaErrorMessage(err('NotAllowedError'), 'camera', false)).toMatch(/https:\/\/ or http:\/\/localhost/);
     expect(mediaErrorMessage(new Error('insufficient permissions'), 'microphone', true)).toMatch(/host has not allowed your microphone/);
     expect(mediaErrorMessage(new Error('boom'), 'camera', true)).toBe('Could not use the camera: boom');
+  });
+});
+
+describe('disconnect reasons', () => {
+  it('leaving, being removed and the class ending are not a dropped connection', () => {
+    for (const r of ['CLIENT_INITIATED', 'PARTICIPANT_REMOVED', 'ROOM_DELETED', 'ROOM_CLOSED'])
+      expect(isExpectedDisconnect(r)).toBe(true);
+    for (const r of ['DUPLICATE_IDENTITY', 'SERVER_SHUTDOWN', 'SIGNAL_CLOSE', 'UNKNOWN_REASON', null])
+      expect(isExpectedDisconnect(r)).toBe(false);
+  });
+
+  it('says why in plain words, with a fallback for unknown reasons', () => {
+    expect(disconnectMessage('DUPLICATE_IDENTITY')).toMatch(/another tab or device/);
+    expect(disconnectMessage('SERVER_SHUTDOWN')).toMatch(/server restarted/);
+    expect(disconnectMessage('SIGNAL_CLOSE')).toMatch(/could not be restored/);
+    expect(disconnectMessage(null)).toMatch(/could not be restored/);
+    expect(disconnectMessage('17')).toMatch(/could not be restored/);
   });
 });

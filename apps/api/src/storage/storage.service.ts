@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   CreateBucketCommand,
   DeleteObjectCommand,
   GetObjectCommand,
@@ -64,15 +65,31 @@ export class StorageService implements OnModuleInit {
     });
   }
 
-  async presignGet(key: string, opts: { fileName?: string; inline?: boolean; expiresInS?: number } = {}): Promise<string> {
+  /**
+   * `contentType` is forced onto the response. The presigned PUT cannot bind the uploader's
+   * Content-Type (the AWS presigner leaves that header unsigned), so without this the store would
+   * serve whatever type the uploader chose, e.g. text/html for a file that passed the PNG check.
+   */
+  async presignGet(key: string, opts: { fileName?: string; inline?: boolean; expiresInS?: number; contentType?: string } = {}): Promise<string> {
     const disposition = opts.inline
       ? 'inline'
       : `attachment; filename="${(opts.fileName ?? 'file').replace(/[^\w.\- ]/g, '_')}"`;
     return getSignedUrl(
       this.publicS3,
-      new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseContentDisposition: disposition }),
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ResponseContentDisposition: disposition,
+        ...(opts.contentType ? { ResponseContentType: opts.contentType } : {}),
+      }),
       { expiresIn: opts.expiresInS ?? 300 },
     );
+  }
+
+  /** Server-side move inside the bucket (copy, then delete the source). */
+  async move(fromKey: string, toKey: string) {
+    await this.s3.send(new CopyObjectCommand({ Bucket: this.bucket, Key: toKey, CopySource: `${this.bucket}/${fromKey.split('/').map(encodeURIComponent).join('/')}` }));
+    await this.delete(fromKey);
   }
 
   async put(key: string, body: Buffer | string, contentType: string) {

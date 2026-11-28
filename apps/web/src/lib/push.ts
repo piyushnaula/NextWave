@@ -26,3 +26,50 @@ export async function enablePush(): Promise<'enabled' | 'denied' | 'unsupported'
   await api('/me/push-subscriptions', { body: { endpoint: json.endpoint, keys: json.keys } });
   return 'enabled';
 }
+
+/**
+ * Sign-out: stop this browser from showing the user's notifications (shared computers). Call it
+ * while the access token is still valid. Returns true when a subscription was removed.
+ * The local unsubscribe() runs even if the server call fails: it is what actually silences this
+ * browser, and the server drops an endpoint the push service reports as gone.
+ */
+export async function disablePush(): Promise<boolean> {
+  if (!('serviceWorker' in navigator)) return false;
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager?.getSubscription();
+  if (!sub) return false;
+  // noRefresh: a 401 here must not start the "session expired" flow in the middle of a sign-out.
+  await api('/me/push-subscriptions', { method: 'DELETE', body: { endpoint: sub.endpoint }, noRefresh: true }).catch(() => undefined);
+  return sub.unsubscribe();
+}
+
+/** Pages where a click on a notification must not pull the user away (a live class). */
+const IN_MEETING = /^\/meetings\/[^/]+(?!\/recap(?:\/|$))(?:\/|$)/;
+
+/**
+ * Lets the service worker open a notification's link through the app router instead of
+ * reloading the tab (public/sw.js posts `{ type: 'navigate', link }` with a reply port).
+ * The tab answers `busy` while it is in a meeting, so the worker picks another tab or opens a
+ * new one. Returns the function that removes the listener.
+ */
+export function onNotificationNavigate(navigate: (link: string) => void): () => void {
+  if (!('serviceWorker' in navigator)) return () => undefined;
+  const onMessage = (event: MessageEvent) => {
+    const data = event.data as { type?: unknown; link?: unknown } | null;
+    if (!data || data.type !== 'navigate' || typeof data.link !== 'string') return;
+    let url: URL;
+    try {
+      url = new URL(data.link, window.location.origin);
+    } catch {
+      return;
+    }
+    // Only in-app paths go through the router; anything else gets no reply and the worker falls back.
+    if (url.origin !== window.location.origin) return;
+    const reply = event.ports[0];
+    if (IN_MEETING.test(window.location.pathname)) return reply?.postMessage({ ok: false, busy: true });
+    reply?.postMessage({ ok: true });
+    navigate(url.pathname + url.search + url.hash);
+  };
+  navigator.serviceWorker.addEventListener('message', onMessage);
+  return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+}

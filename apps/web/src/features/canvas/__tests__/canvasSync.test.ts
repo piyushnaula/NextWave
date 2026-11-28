@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { CanvasElement } from '@nextwave/shared';
 import {
   absorbAsBaseline,
+  backoffMs,
   colorFor,
   isUserAction,
+  keepOnRejoin,
   prepareChanges,
   revertMessage,
   splitSupported,
@@ -127,6 +129,46 @@ describe('isUserAction', () => {
         { selected: {}, editingId: 't1' },
       ),
     ).toBe(true);
+  });
+});
+
+describe('keepOnRejoin', () => {
+  const mine = (id: string, version: number) =>
+    el(id, version, { customData: { authorId: 'neha' } }) as CanvasElement;
+  const before = new Map<string, CanvasElement>([
+    ['a1', el('a1', 3, { customData: { authorId: 'aman' } }) as CanvasElement],
+    ['m1', mine('m1', 2)],
+    ['gone', mine('gone', 1)],
+  ]);
+  const fresh = new Map<string, CanvasElement>([
+    ['a1', el('a1', 4, { customData: { authorId: 'aman' } }) as CanvasElement],
+    ['m1', mine('m1', 2)],
+  ]);
+  const keep = (local: { id: string; version: number }[]) =>
+    keepOnRejoin(local, fresh, before, 'neha').map((e) => e.id);
+
+  it('keeps what was drawn offline (the server never saw it)', () => {
+    expect(keep([el('new1', 1), el('a1', 3)])).toEqual(['new1']);
+  });
+
+  it('keeps my own newer edit, but not an edit of someone else’s drawing', () => {
+    expect(keep([el('m1', 5), el('a1', 9)])).toEqual(['m1']);
+  });
+
+  it('takes the server copy when mine is not newer', () => {
+    expect(keep([el('m1', 2)])).toEqual([]);
+  });
+
+  it('does not bring back an element the server had and no longer lists', () => {
+    expect(keep([el('gone', 7)])).toEqual([]);
+  });
+});
+
+describe('backoffMs', () => {
+  it('doubles and stops at the cap', () => {
+    expect([1, 2, 3, 4, 5, 9].map((n) => backoffMs(n, 1000, 15_000))).toEqual([
+      1000, 2000, 4000, 8000, 15_000, 15_000,
+    ]);
   });
 });
 

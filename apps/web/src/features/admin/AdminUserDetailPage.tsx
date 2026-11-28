@@ -1,10 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { Dialog, useOverlay } from '../../components/overlay';
 import { Badge, ErrorBox, initials, Spinner, timeAgo } from '../../components/ui';
 import { api } from '../../lib/api';
+import type { StaffCredentials } from '@nextwave/shared';
+import { useMe } from '../../app/auth';
 import { courseOptions, ROLE_BADGE, sectionOptions, useTree } from './adminApi';
+import { CredentialsDialog, STAFF_ROLE_OPTIONS } from './StaffDialogs';
 import { TeachingCard } from './TeachingCard';
 
 interface Detail {
@@ -18,6 +21,9 @@ interface Detail {
   emailEnrollmentId: string | null;
   idMismatch: boolean;
   inRoster: boolean;
+  category: 'STUDENT' | 'STAFF';
+  mustChangePassword: boolean;
+  tempPasswordExpiresAt: string | null;
   section: { id: string; label: string; name: string } | null;
   headOf: { id: string; name: string }[];
   memberships: { type: string; title: string | null; readOnly: boolean }[];
@@ -38,6 +44,8 @@ export function AdminUserDetailPage() {
   const [courseId, setCourseId] = useState('');
   const [blockOpen, setBlockOpen] = useState(false);
   const [reason, setReason] = useState('');
+  const [credentials, setCredentials] = useState<StaffCredentials | null>(null);
+  const me = useMe();
   const { hash } = useLocation();
   const isTeacher = q.data && (q.data.role === 'FACULTY' || q.data.role === 'HEAD') && q.data.status === 'ACTIVE';
 
@@ -46,12 +54,16 @@ export function AdminUserDetailPage() {
     if (hash === '#teaching' && isTeacher) setTimeout(() => document.getElementById('teaching')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
   }, [hash, isTeacher]);
 
+  // The form is filled from the server once per person, not on every new `q.data`. Any admin
+  // mutation invalidates ['admin'] and focus refetches too, and each of those used to reset the
+  // selects and wipe a role or course the admin had picked but not saved yet.
+  const seededFor = useRef<string | null>(null);
   useEffect(() => {
-    if (q.data) {
-      setRole(q.data.role);
-      setSectionId(q.data.section?.id ?? '');
-      setCourseId(q.data.headOf[0]?.id ?? '');
-    }
+    if (!q.data || seededFor.current === q.data.id) return;
+    seededFor.current = q.data.id;
+    setRole(q.data.role);
+    setSectionId(q.data.section?.id ?? '');
+    setCourseId(q.data.headOf[0]?.id ?? '');
   }, [q.data]);
 
   const refresh = () => void qc.invalidateQueries({ queryKey: ['admin'] });
@@ -61,7 +73,12 @@ export function AdminUserDetailPage() {
         method: 'PATCH',
         body: { role, ...(role === 'STUDENT' ? { sectionId: sectionId || null } : {}), ...(role === 'HEAD' && courseId ? { courseId } : {}) },
       }),
-    onSuccess: () => (toast('Saved. Logged in the audit log.'), refresh()),
+    onSuccess: () => {
+      toast(role !== q.data?.role ? 'Saved. This person was signed out and must sign in again with the new role.' : 'Saved. Logged in the audit log.');
+      // Nothing is unsaved now: take the form from the server again after the refetch.
+      seededFor.current = null;
+      refresh();
+    },
     onError: (e) => toast(e.message, 'bad'),
   });
   const block = useMutation({
@@ -69,13 +86,20 @@ export function AdminUserDetailPage() {
     onSuccess: () => (toast('Blocked and signed out.'), setBlockOpen(false), setReason(''), refresh()),
     onError: (e) => toast(e.message, 'bad'),
   });
-  const unblock = useMutation({ mutationFn: () => api(`/admin/users/${id}/unblock`, { method: 'POST' }), onSuccess: () => (toast('Unblocked.'), refresh()) });
-  const logoutAll = useMutation({ mutationFn: () => api(`/admin/users/${id}/logout-all`, { method: 'POST' }), onSuccess: () => toast('Signed out everywhere.') });
+  const unblock = useMutation({ mutationFn: () => api(`/admin/users/${id}/unblock`, { method: 'POST' }), onSuccess: () => (toast('Unblocked.'), refresh()), onError: (e) => toast(e.message, 'bad') });
+  const reissue = useMutation({
+    mutationFn: () => api<StaffCredentials>(`/admin/users/${id}/temp-password`, { method: 'POST' }),
+    onSuccess: (c) => (setCredentials(c), refresh()),
+    onError: (e) => toast(e.message, 'bad'),
+  });
+  const logoutAll = useMutation({ mutationFn: () => api(`/admin/users/${id}/logout-all`, { method: 'POST' }), onSuccess: () => toast('Signed out everywhere.'), onError: (e) => toast(e.message, 'bad') });
 
   if (q.isLoading) return <Spinner />;
   if (q.error || !q.data) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
   const u = q.data;
   const blocked = u.status === 'BLOCKED';
+  const staff = u.category === 'STAFF';
+  const tempExpired = !!(u.mustChangePassword && u.tempPasswordExpiresAt && new Date(u.tempPasswordExpiresAt) <= new Date());
   const dirty = role !== u.role || (role === 'STUDENT' && sectionId !== (u.section?.id ?? '')) || (role === 'HEAD' && courseId !== (u.headOf[0]?.id ?? ''));
 
   return (
@@ -92,6 +116,7 @@ export function AdminUserDetailPage() {
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <Badge tone={ROLE_BADGE[u.role]}>{u.role.toLowerCase()}</Badge>
               <Badge tone={blocked ? 'bad' : u.status === 'PENDING' ? 'warn' : 'ok'}>{u.status.toLowerCase()}</Badge>
+              {u.mustChangePassword && <Badge tone={tempExpired ? 'bad' : 'warn'}>{tempExpired ? 'temporary password expired' : 'temporary password'}</Badge>}
               {u.role === 'STUDENT' &&
                 (u.idMismatch ? <Badge tone="warn">ID mismatch</Badge> : u.inRoster ? <Badge tone="ok">ID matches roster</Badge> : <Badge tone="mute">not in roster</Badge>)}
             </div>
@@ -103,6 +128,26 @@ export function AdminUserDetailPage() {
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {staff && u.id !== me.id && (
+            <button
+              type="button"
+              className="btn btn-g"
+              disabled={reissue.isPending}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: `New temporary password for ${u.name}?`,
+                    body: 'Their current password stops working and they are signed out everywhere. You get a new temporary password to hand over; they must choose their own at the next sign-in.',
+                    confirmLabel: 'Issue new password',
+                    danger: true,
+                  })
+                )
+                  reissue.mutate();
+              }}
+            >
+              {reissue.isPending ? 'Issuing…' : 'New temporary password'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-g"
@@ -132,6 +177,14 @@ export function AdminUserDetailPage() {
         </div>
       )}
 
+      {u.mustChangePassword && !blocked && (
+        <div className={`callout${tempExpired ? ' bad' : ''}`} style={{ fontWeight: 600, marginBottom: 20 }}>
+          {tempExpired
+            ? 'The temporary password expired before it was used. Issue a new one with “New temporary password”.'
+            : `Waiting for first sign-in: this person still has the temporary password${u.tempPasswordExpiresAt ? ` (works until ${new Date(u.tempPasswordExpiresAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })})` : ''}.`}
+        </div>
+      )}
+
       {isTeacher && <TeachingCard userId={u.id} />}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(360px, 100%), 1fr))', gap: 24 }}>
@@ -144,12 +197,18 @@ export function AdminUserDetailPage() {
               <span className="label" style={{ display: 'block', marginBottom: 6 }}>
                 Role
               </span>
-              <select className="input" value={role} onChange={(e) => setRole(e.target.value as Detail['role'])}>
-                <option value="STUDENT">Student</option>
-                <option value="FACULTY">Faculty</option>
-                <option value="HEAD">Head</option>
-                <option value="ADMIN">Admin</option>
-              </select>
+              {staff ? (
+                <select className="input" value={role} onChange={(e) => setRole(e.target.value as Detail['role'])}>
+                  {STAFF_ROLE_OPTIONS.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                // A student stays a student: the role is shown, not editable.
+                <input className="input" value="Student" readOnly aria-readonly="true" style={{ background: 'var(--paper)' }} />
+              )}
             </label>
             {role === 'STUDENT' && (
               <label>
@@ -195,7 +254,17 @@ export function AdminUserDetailPage() {
             {save.isPending ? 'Saving…' : 'Save changes'}
           </button>
           <p className="muted" style={{ fontSize: 'var(--fs-xs)', marginTop: 8 }}>
-            Changing section moves the student to the new section chat and attendance list.
+            {staff
+              ? `Staff roles only (faculty, head, admin). A staff account cannot become a student account. Changing the role signs this person out everywhere; they sign in again with the new role.${
+                  role === 'HEAD'
+                    ? u.headOf.length > 1
+                      ? ` A head has one course: saving a course here replaces the current ones (${u.headOf.map((h) => h.name).join(', ')}).`
+                      : ' A head has one course: choosing another course replaces the current one.'
+                    : u.role === 'HEAD'
+                      ? ' Moving away from Head removes them as head of their course.'
+                      : ''
+                }`
+              : 'Changing section moves the student to the new section chat and attendance list. A student account cannot become a staff account; add staff under Users › Add staff.'}
           </p>
         </section>
 
@@ -263,6 +332,8 @@ export function AdminUserDetailPage() {
           )}
         </section>
       </div>
+
+      {credentials && <CredentialsDialog credentials={credentials} title="New temporary password" onClose={() => setCredentials(null)} />}
 
       <Dialog open={blockOpen} onClose={() => setBlockOpen(false)} title={`Block ${u.name}?`} labelledBy="block-dlg" width={460}>
         <p style={{ color: 'var(--ink-2)', marginBottom: 12 }}>They are signed out now and cannot sign in, chat or join classes until unblocked.</p>

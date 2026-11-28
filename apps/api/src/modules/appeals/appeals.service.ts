@@ -175,9 +175,10 @@ export class AppealsService {
   /** Appeals for my sessions, plus (head) every session in my course. */
   private async scope(user: AuthUser): Promise<Prisma.AttendanceAppealWhereInput> {
     if (user.role === 'HEAD') {
-      const ids = await this.org.manageableSectionIds(user.id, 'HEAD');
+      // Head authority = sections under headed courses only (not sections the head merely teaches in).
+      const ids = await this.org.headedSectionIds(user.id);
       return {
-        session: { OR: [{ teacherId: user.id }, { sectionId: { in: ids === 'ALL' ? [] : ids } }] },
+        session: { OR: [{ teacherId: user.id }, { sectionId: { in: ids } }] },
       };
     }
     return { session: { teacherId: user.id } };
@@ -328,7 +329,9 @@ export class AppealsService {
       const rec = await tx.attendanceRecord.findUnique({
         where: { sessionId_studentId: { sessionId: a.sessionId, studentId: a.studentId } },
       });
-      if (status === 'ACCEPTED' && rec) {
+      // The teacher may have changed the mark since the appeal was filed (e.g. to EXCUSED, or
+      // already to PRESENT). Accepting must not overwrite that with a plain "present".
+      if (status === 'ACCEPTED' && rec && (rec.status === 'ABSENT' || rec.status === 'REVIEW' || rec.status === 'NOT_MARKED')) {
         // Allowed on a FINAL session: an accepted appeal is one of the two ways to change it.
         await tx.attendanceRecord.update({
           where: { sessionId_studentId: { sessionId: a.sessionId, studentId: a.studentId } },

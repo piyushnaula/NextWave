@@ -21,6 +21,13 @@ export const ErrorCode = {
   OTP_COOLDOWN: 'OTP_COOLDOWN',
   WEAK_PASSWORD: 'WEAK_PASSWORD',
   CAPABILITY_BLOCKED: 'CAPABILITY_BLOCKED',
+  /** Staff accounts are created by an admin, not by sign-up. */
+  STAFF_SIGNUP_CLOSED: 'STAFF_SIGNUP_CLOSED',
+  TEMP_PASSWORD_EXPIRED: 'TEMP_PASSWORD_EXPIRED',
+  /** The session was opened with a temporary password; only "set my password" is allowed. */
+  PASSWORD_CHANGE_REQUIRED: 'PASSWORD_CHANGE_REQUIRED',
+  /** Student ↔ staff role changes are not allowed. */
+  ROLE_CATEGORY_LOCKED: 'ROLE_CATEGORY_LOCKED',
   // attendance
   SESSION_CLOSED: 'SESSION_CLOSED',
   SESSION_FINAL: 'SESSION_FINAL',

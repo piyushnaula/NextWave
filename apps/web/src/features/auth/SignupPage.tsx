@@ -41,6 +41,8 @@ export function SignupPage({ initialMode = 'create' }: { initialMode?: Mode }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<VerifyResult | null>(null);
+  // Ties the emailed code to this browser (see otpVerifySchema). Memory only; a reload starts again.
+  const [flowId, setFlowId] = useState('');
 
   const create = mode === 'create';
   const e = normalizeEmail(email);
@@ -65,8 +67,10 @@ export function SignupPage({ initialMode = 'create' }: { initialMode?: Mode }) {
     if (password !== confirm) return;
     setBusy(true);
     try {
-      if (create) await api('/auth/signup/start', { body: { name, email: e, password }, noRefresh: true });
-      else await api('/auth/password-reset/start', { body: { email: e, newPassword: password }, noRefresh: true });
+      const started = create
+        ? await api<{ flowId: string }>('/auth/signup/start', { body: { name, email: e, password }, noRefresh: true })
+        : await api<{ flowId: string }>('/auth/password-reset/start', { body: { email: e, newPassword: password }, noRefresh: true });
+      setFlowId(started.flowId);
       setStep(2);
       setResent(false);
       setCode('');
@@ -83,8 +87,8 @@ export function SignupPage({ initialMode = 'create' }: { initialMode?: Mode }) {
     if (code.length !== 6) return setError('Enter the 6-digit code.');
     setBusy(true);
     try {
-      if (create) setResult(await api<VerifyResult>('/auth/signup/verify', { body: { email: e, code }, noRefresh: true }));
-      else await api('/auth/password-reset/verify', { body: { email: e, code }, noRefresh: true });
+      if (create) setResult(await api<VerifyResult>('/auth/signup/verify', { body: { email: e, code, flowId }, noRefresh: true }));
+      else await api('/auth/password-reset/verify', { body: { email: e, code, flowId }, noRefresh: true });
       setStep(3);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not verify the code.');
@@ -125,7 +129,7 @@ export function SignupPage({ initialMode = 'create' }: { initialMode?: Mode }) {
             </h1>
             <p style={{ marginTop: 6, color: 'var(--muted)' }}>
               {create
-                ? 'Use your university email. We will send a code to prove it is yours.'
+                ? 'For students. Use your university email; we will send a code to prove it is yours. Faculty and staff get their account from the Admin Office.'
                 : 'Enter your university email and a new password. We will send a code to confirm.'}
             </p>
             <form onSubmit={sendOtp} style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 22 }}>

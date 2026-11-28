@@ -227,7 +227,13 @@ export class ConversationsService {
     const me = await this.access.member(user.id, id);
     if (me.conversation.type !== 'GROUP') throw AppError.conflict(ErrorCode.CONFLICT, 'Members of this chat come from the roster.');
     if (!this.access.canModerate(user, me.role)) throw AppError.forbidden('Only the group owner can add people.');
-    const ids = await this.assertPeople(user, userIds);
+    const asked = await this.assertPeople(user, userIds);
+    // People already in the group are left exactly as they are: the upsert below used to reset
+    // their role to MEMBER (demoting the owner) and counted them twice against the limit.
+    const active = await this.prisma.conversationMember.findMany({ where: { conversationId: id, removedAt: null, userId: { in: asked } }, select: { userId: true } });
+    const already = new Set(active.map((x) => x.userId));
+    const ids = asked.filter((x) => !already.has(x));
+    if (!ids.length) throw AppError.conflict(ErrorCode.CONFLICT, 'Everyone you picked is already in this group.');
     const count = await this.prisma.conversationMember.count({ where: { conversationId: id, removedAt: null } });
     if (count + ids.length > 256) throw AppError.unprocessable(ErrorCode.VALIDATION, 'A group can have at most 256 members.');
     const actor = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { name: true } });

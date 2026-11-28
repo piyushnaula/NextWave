@@ -15,6 +15,8 @@ interface AccessClaims {
   sid: string;
   /** per-user token version; bumping it kills every older access token */
   tv: number;
+  /** present (true) while the user still has an admin-issued temporary password */
+  pc?: true;
 }
 
 /**
@@ -29,9 +31,9 @@ export class TokenService {
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
-  async signAccess(user: { id: string; role: Role; orgId: string }, sessionId: string): Promise<string> {
+  async signAccess(user: { id: string; role: Role; orgId: string; mustChangePassword?: boolean }, sessionId: string): Promise<string> {
     const tv = Number((await this.redis.get(`tv:${user.id}`)) ?? 0);
-    const claims: AccessClaims = { sub: user.id, role: user.role, org: user.orgId, sid: sessionId, tv };
+    const claims: AccessClaims = { sub: user.id, role: user.role, org: user.orgId, sid: sessionId, tv, ...(user.mustChangePassword ? { pc: true as const } : {}) };
     return jwt.sign(claims, this.config.env.JWT_ACCESS_SECRET, {
       algorithm: 'HS256',
       expiresIn: this.config.env.JWT_ACCESS_TTL_SECONDS,
@@ -54,7 +56,7 @@ export class TokenService {
     const [sessionRevoked, tv] = await this.redis.mget(`revoked:sid:${claims.sid}`, `tv:${claims.sub}`);
     if (sessionRevoked) throw AppError.unauthorized();
     if (Number(tv ?? 0) !== claims.tv) throw AppError.unauthorized();
-    return { id: claims.sub, role: claims.role, orgId: claims.org, sessionId: claims.sid };
+    return { id: claims.sub, role: claims.role, orgId: claims.org, sessionId: claims.sid, mustChangePassword: claims.pc === true };
   }
 
   /** Kill one session's access tokens immediately. */

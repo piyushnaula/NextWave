@@ -7,13 +7,10 @@ import { Badge, ErrorBox, PageHeader, Segmented, Spinner, TabPills } from '../..
 import { api, ApiError, downloadFile } from '../../lib/api';
 import { hhmm } from '../../lib/time';
 import { useSettings } from '../settings/SettingsPage';
+import { countMarks, type Mark, markOf, missingNotes, patchMark, rosterPayload, type SaveMarks } from './rollMarks';
 import type { Teaching } from './sessionApi';
 
 type Tab = 'ROLL_CALL' | 'CSV_IMPORT';
-interface Mark {
-  status: MarkStatus;
-  note: string;
-}
 
 const IST_OFFSET_MS = 330 * 60_000;
 /** "YYYY-MM-DD" and "HH:MM" of an instant in campus time. */
@@ -65,7 +62,26 @@ export function TakeAttendancePage() {
     queryKey: ['att', 'roster', sectionId, subjectId],
     queryFn: () => api<RollCallRoster>('/attendance/roll-calls/roster', { query: { sectionId, subjectId } }),
     enabled: !!sectionId && !!subjectId,
+    // The teacher switches to another app or loses Wi-Fi mid roll call all the time. A silent
+    // refetch then could change the list under their fingers, so the roster is loaded when the
+    // class is picked and not again; the save is still checked against the live roster on the
+    // server. (If it does change, e.g. after "Retry", the marks survive: see rollMarks.ts.)
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
+
+  // One id per attempt to save this class (review M13). A retry after a lost response sends the
+  // same id, and the API answers with the session it already saved instead of a second class.
+  // A new id is made only for a different class (section / subject / date) or after a success.
+  const request = useRef({ key: '', id: undefined as string | undefined });
+  const requestIdFor = () => {
+    const key = `${sectionId}|${subjectId}|${date}`;
+    if (request.current.key !== key)
+      // randomUUID needs a secure context (https or localhost); without it the save still works,
+      // just without the retry protection.
+      request.current = { key, id: typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : undefined };
+    return request.current.id;
+  };
 
   const classAt = new Date(`${date}T${time}:00+05:30`);
   const timeProblem =
@@ -79,14 +95,26 @@ export function TakeAttendancePage() {
 
   const save = useMutation({
     mutationFn: (body: { source: Tab; finalize: boolean; fileName?: string; marks: { studentId: string; status: MarkStatus; note?: string }[] }) =>
-      api<{ id: string; status: string }>('/attendance/roll-calls', { body: { sectionId, subjectId, classAt: classAt.toISOString(), ...body } }),
+      api<{ id: string; status: string }>('/attendance/roll-calls', { body: { sectionId, subjectId, classAt: classAt.toISOString(), requestId: requestIdFor(), ...body } }),
     onSuccess: (r) => {
+      // This class is saved; anything saved from this form afterwards is a new class.
+      request.current = { key: '', id: undefined };
       void qc.invalidateQueries({ queryKey: ['att'] });
       void qc.invalidateQueries({ queryKey: ['faculty-dashboard'] });
       toast(r.status === 'FINAL' ? 'Attendance saved and finalized.' : 'Attendance saved. Review it, then finalize.', 'ok');
       navigate(r.status === 'FINAL' ? `/faculty/attendance/${r.id}` : `/faculty/attendance/${r.id}/review`);
     },
-    onError: (e) => toast(e instanceof ApiError ? e.message : 'Could not save attendance.', 'bad'),
+    onError: (e) => {
+      // "Mark every student / not in this section": the roster changed since it was loaded.
+      // Reload it; the marks are kept and the new list is what the next save sends.
+      const d = e instanceof ApiError ? (e.details as { missing?: unknown[]; strangers?: unknown[] } | undefined) : undefined;
+      if (d?.missing?.length || d?.strangers?.length) {
+        void roster.refetch();
+        toast('The section list changed while you were marking. It has been updated and your marks are kept — check the list and save again.', 'bad');
+        return;
+      }
+      toast(e instanceof ApiError ? e.message : 'Could not save attendance.', 'bad');
+    },
   });
 
   if (teaching.isLoading) return <Spinner />;
@@ -99,7 +127,9 @@ export function TakeAttendancePage() {
       </>
     );
 
-  const presets = settings.data?.facultyDefaults.notePresets ?? [...TEACHER_NOTE_PRESETS];
+  // A teacher can delete every preset in Settings; fall back to the built-in ones then.
+  const saved = settings.data?.facultyDefaults.notePresets;
+  const presets = saved?.length ? saved : [...TEACHER_NOTE_PRESETS];
   const today = roster.data?.today ?? [];
   return (
     <div style={{ maxWidth: 1120, margin: '0 auto' }}>
@@ -205,12 +235,6 @@ export function TakeAttendancePage() {
   );
 }
 
-type SaveMarks = { studentId: string; status: MarkStatus; note?: string }[];
-
-function toPayload(marks: Map<string, Mark>): SaveMarks {
-  return [...marks].map(([studentId, m]) => ({ studentId, status: m.status, ...(m.note.trim() ? { note: m.note.trim() } : {}) }));
-}
-
 /** Everyone starts Present; the teacher taps who is absent or excused. */
 function RollCall({
   roster,
@@ -225,17 +249,20 @@ function RollCall({
   blocked: boolean;
   onSave: (marks: SaveMarks, finalize: boolean) => void;
 }) {
-  const [marks, setMarks] = useState(() => new Map(roster.students.map((s) => [s.id, { status: 'PRESENT', note: '' } as Mark])));
+  // Only the students the teacher changed are stored; everyone else is Present by default. The
+  // roster prop can change after a refetch (someone joins or leaves the section), so nothing
+  // here assumes the map has an entry for every roster id — see rollMarks.ts.
+  const [marks, setMarks] = useState(() => new Map<string, Mark>());
   const [q, setQ] = useState('');
-  const set = (id: string, patch: Partial<Mark>) => setMarks((m) => new Map(m).set(id, { ...m.get(id)!, ...patch }));
+  const set = (id: string, patch: Partial<Mark>) => setMarks((m) => patchMark(m, id, patch));
   const setAll = (status: MarkStatus) => setMarks(new Map(roster.students.map((s) => [s.id, { status, note: '' }])));
 
   // Quick reasons for an excused mark: the teacher's leave / duty presets, else their first three.
   const leave = presets.filter((p) => /leave|duty|medical/i.test(p));
   const excusePresets = (leave.length ? leave : presets).slice(0, 3);
-  const counts = { PRESENT: 0, ABSENT: 0, EXCUSED: 0 };
-  for (const m of marks.values()) counts[m.status]++;
-  const missingNote = [...marks.values()].filter((m) => m.status === 'EXCUSED' && !m.note.trim()).length;
+  const rosterIds = roster.students.map((s) => s.id);
+  const counts = countMarks(rosterIds, marks);
+  const missingNote = missingNotes(rosterIds, marks);
   const needle = q.trim().toLowerCase();
   const shown = roster.students.filter((s) => !needle || s.name.toLowerCase().includes(needle) || (s.enrollmentId ?? '').toLowerCase().includes(needle));
 
@@ -255,7 +282,7 @@ function RollCall({
         <div className="panel-body">
           <ul className="roster-grid">
             {shown.map((s) => {
-              const m = marks.get(s.id)!;
+              const m = markOf(marks, s.id);
               return (
                 <li
                   key={s.id}
@@ -318,7 +345,7 @@ function RollCall({
         problem={missingNote ? `Add a reason for ${missingNote} excused student${missingNote === 1 ? '' : 's'}.` : null}
         saving={saving}
         blocked={blocked || missingNote > 0}
-        onSave={(finalize) => onSave(toPayload(marks), finalize)}
+        onSave={(finalize) => onSave(rosterPayload(rosterIds, marks), finalize)}
       />
     </div>
   );
@@ -359,8 +386,10 @@ function CsvImport({
     for (const s of preview?.missing ?? []) m.set(s.id, { status: missingAs, note: '' });
     return m;
   }, [preview, missingAs]);
-  const counts = { PRESENT: 0, ABSENT: 0, EXCUSED: 0 };
-  for (const m of marks.values()) counts[m.status]++;
+  // Counted and sent over the current roster, like the roll call: a student who joined after
+  // the file was checked is treated as "not in the file"; one who left is not sent.
+  const rosterIds = roster.students.map((s) => s.id);
+  const counts = preview ? countMarks(rosterIds, marks, missingAs) : { PRESENT: 0, ABSENT: 0, EXCUSED: 0 };
   const template = () =>
     void downloadFile('/attendance/csv-import/template.csv', `attendance-${roster.subject.shortName}.csv`, { sectionId: roster.section.id, subjectId: roster.subject.id }).catch((e: Error) =>
       toast(e.message, 'bad'),
@@ -454,11 +483,11 @@ function CsvImport({
       <SaveCard
         counts={counts}
         roster={roster.students.length}
-        exceptions={preview ? exceptionsOf(roster, marks) : undefined}
+        exceptions={preview ? exceptionsOf(roster, marks, missingAs) : undefined}
         problem={preview ? null : 'Upload the filled sheet to continue.'}
         saving={saving}
         blocked={blocked || !preview}
-        onSave={(finalize) => onSave(toPayload(marks), preview!.fileName, finalize)}
+        onSave={(finalize) => onSave(rosterPayload(rosterIds, marks, missingAs), preview!.fileName, finalize)}
       />
     </div>
   );
@@ -476,11 +505,11 @@ interface Exception {
 }
 
 /** Everyone not marked present, in roster order: what the teacher checks before saving. */
-function exceptionsOf(roster: RollCallRoster, marks: Map<string, Mark>): Exception[] {
+function exceptionsOf(roster: RollCallRoster, marks: Map<string, Mark>, fallback: MarkStatus = 'PRESENT'): Exception[] {
   const out: Exception[] = [];
   for (const s of roster.students) {
-    const m = marks.get(s.id);
-    if (m && m.status !== 'PRESENT') out.push({ id: s.id, name: s.name, enrollmentId: s.enrollmentId ?? null, status: m.status, note: m.note });
+    const m = markOf(marks, s.id, fallback);
+    if (m.status !== 'PRESENT') out.push({ id: s.id, name: s.name, enrollmentId: s.enrollmentId ?? null, status: m.status, note: m.note });
   }
   return out;
 }

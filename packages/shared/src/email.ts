@@ -41,6 +41,25 @@ export function parseUniversityEmail(
   return { email, kind: 'INVALID', enrollmentId: null, domainOk: true };
 }
 
+const TITLES = /^(dr|prof|mr|mrs|ms|miss|er|shri|smt)\.?$/i;
+
+/**
+ * Staff email proposed from a name: "Dr. Meera Joshi" → "meera.joshi@gehu.ac.in" (first.last, the
+ * default staff format). Returns null when the name has fewer than two usable words; the admin
+ * then types the address. A suggestion only: the server still checks pattern and uniqueness.
+ */
+export function suggestStaffEmail(name: string, domain = 'gehu.ac.in'): string | null {
+  const words = name
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .split(/\s+/)
+    .filter((w) => w && !TITLES.test(w))
+    .map((w) => w.toLowerCase().replace(/[^a-z]/g, ''))
+    .filter(Boolean);
+  if (words.length < 2) return null;
+  return `${words[0]}.${words[words.length - 1]}@${domain.toLowerCase()}`;
+}
+
 /** UI hint only ("✓ enrollment ID read: …"); the server re-parses. */
 export function readEnrollmentHint(raw: string): string | null {
   return parseUniversityEmail(raw).enrollmentId;

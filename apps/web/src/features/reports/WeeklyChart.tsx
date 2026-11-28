@@ -3,7 +3,26 @@ import { useEffect, useRef, useState } from 'react';
 const COLORS = ['#15161c', '#7a8a1f', '#3d44f0', '#c63b20', '#0f9d77', '#8a4dff'];
 const H = 220;
 const PAD = { l: 44, r: 16, t: 14, b: 28 };
-const Y_MIN = 50;
+const Y_DEFAULT_MIN = 50;
+
+/**
+ * Bottom of the y axis: 50% normally (keeps the usual 60–100 band readable), lowered in steps
+ * of 10 when a week or the limit is below it, so a 35% week is drawn at 35 and not at "50".
+ */
+export function axisFloor(values: readonly (number | null)[], limit: number): number {
+  let low = Math.min(limit, Y_DEFAULT_MIN);
+  for (const v of values) if (v != null && Number.isFinite(v)) low = Math.min(low, v);
+  return Math.max(0, Math.floor(low / 10) * 10);
+}
+
+/** Grid lines every 20% from 100 down to the floor (plus the floor itself). */
+export function gridLines(floor: number): number[] {
+  const out: number[] = [];
+  for (let g = 100; g > floor; g -= 20) out.push(g);
+  // 50 sits too close to 60 to label; any other floor gets its own line.
+  if (floor !== Y_DEFAULT_MIN && out.at(-1)! - floor >= 20) out.push(floor);
+  return out;
+}
 
 /** Weekly attendance per section with the limit as a dashed line (Reports design). */
 export function WeeklyChart({
@@ -28,8 +47,10 @@ export function WeeklyChart({
   }, []);
   const x = (i: number) =>
     PAD.l + (weeks.length > 1 ? (i / (weeks.length - 1)) * (W - PAD.l - PAD.r) : 0);
+  const yMin = axisFloor(series.flatMap((s) => s.points), limit);
+  // Clamping stays only as a guard for bad input (>100); real values are inside the axis now.
   const y = (v: number) =>
-    PAD.t + ((100 - Math.max(Y_MIN, v)) / (100 - Y_MIN)) * (H - PAD.t - PAD.b);
+    PAD.t + ((100 - Math.min(100, Math.max(yMin, v))) / (100 - yMin)) * (H - PAD.t - PAD.b);
   // A missing week breaks the line instead of drawing a fake slope.
   const paths = series.map((s) => {
     let d = '';
@@ -77,7 +98,7 @@ export function WeeklyChart({
           aria-label={`Weekly attendance for ${series.map((s) => s.label).join(', ')}`}
           style={{ display: 'block' }}
         >
-          {[100, 80, 60].map((g) => (
+          {gridLines(yMin).map((g) => (
             <g key={g}>
               <line x1={PAD.l} x2={W - PAD.r} y1={y(g)} y2={y(g)} stroke="rgba(21,22,28,.12)" />
               <text

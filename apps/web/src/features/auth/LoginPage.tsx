@@ -116,7 +116,7 @@ export function LoginPage() {
           </button>
         </form>
         <div className="callout" style={{ marginTop: 20 }}>
-          Your role (student, faculty, head) comes from the university roster — not from your email.
+          Students: create an account with your university email. Faculty and staff: sign in with the email and temporary password from the Admin Office.
         </div>
       </div>
       <p style={{ marginTop: 20, textAlign: 'center', fontSize: '0.875rem', color: 'var(--muted)' }}>

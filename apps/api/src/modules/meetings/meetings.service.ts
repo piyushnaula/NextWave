@@ -688,6 +688,12 @@ export class MeetingsService {
     await this.redis.srem(handsKey(id), targetId);
     await this.livekit.remove(m.mediaRoomName, targetId);
     await this.realtime.removeUserFrom(targetId, Rooms.meeting(id));
+    // The class chat goes with the room: without this the removed person kept reading and posting.
+    const chat = await this.prisma.conversation.findUnique({ where: { meetingId: id }, select: { id: true } });
+    if (chat) {
+      await this.prisma.conversationMember.updateMany({ where: { conversationId: chat.id, userId: targetId, removedAt: null }, data: { removedAt: new Date() } });
+      await this.realtime.removeUserFrom(targetId, Rooms.conversation(chat.id));
+    }
     this.realtime.toUser(targetId, Ev.meetingEnded, { meetingId: id, reason: 'removed' });
     for (const fn of this.removedHooks) await fn(id, targetId).catch(() => undefined);
     await this.audit.log({ actorId: user.id, action: 'meeting.remove', entityType: 'meeting', entityId: id, summary: `${name} removed from “${m.title}”` });

@@ -184,7 +184,11 @@ export class AnnouncementsService {
       after[k] = input[k];
       (data as Record<string, unknown>)[k] = input[k];
     }
-    if (input.dueAt && (input.expiresAt ?? a.expiresAt) && input.dueAt > (input.expiresAt ?? a.expiresAt)!)
+    // `null` means "clear it", `undefined` means "leave it": compare what will be stored after the
+    // edit (the old check treated a cleared expiry as the old one, and ignored expiry-only edits).
+    const nextDue = input.dueAt === undefined ? a.dueAt : input.dueAt;
+    const nextExpires = input.expiresAt === undefined ? a.expiresAt : input.expiresAt;
+    if (nextDue && nextExpires && new Date(nextDue) > new Date(nextExpires))
       throw AppError.badRequest(ErrorCode.VALIDATION, 'The due date must be before “show until”.');
     await this.prisma.$transaction(async (tx) => {
       await tx.announcement.update({ where: { id }, data });

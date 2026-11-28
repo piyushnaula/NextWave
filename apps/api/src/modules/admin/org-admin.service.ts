@@ -266,18 +266,20 @@ export class OrgAdminService {
     });
     if (!a) throw AppError.notFound('Assignment not found.');
     let leftSection = false;
+    let leftConv: string | null = null;
     await this.prisma.$transaction(async (tx) => {
       await tx.teachingAssignment.delete({ where: { id: a.id } });
       const still = await tx.teachingAssignment.count({ where: { teacherId: a.teacherId, sectionId } });
       if (!still) {
         leftSection = true;
         await tx.unitMember.deleteMany({ where: { unitId: sectionId, userId: a.teacherId, memberRole: 'TEACHER' } });
-        await this.sectionChat.removeMember(tx, sectionId, a.teacherId);
+        leftConv = await this.sectionChat.removeMember(tx, sectionId, a.teacherId);
       }
       await this.audit.log({ actorId: actor.id, action: 'teaching.remove', entityType: 'org_unit', entityId: sectionId, summary: `${a.teacher.name} · ${a.subject.shortName} · ${a.section.path}` }, tx);
     });
     await this.org.invalidateUser(a.teacherId);
-    if (leftSection) await this.sectionChat.syncSockets(a.teacherId, { leaveSection: sectionId });
+    // Open sockets must leave the chat room too, or they keep receiving messages until they reconnect.
+    if (leftSection) await this.sectionChat.syncSockets(a.teacherId, { leaveSection: sectionId, leaveConv: leftConv });
   }
 
   async setHead(actor: AuthUser, courseId: string, userId: string | null, tx?: Tx) {

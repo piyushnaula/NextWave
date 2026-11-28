@@ -1,0 +1,464 @@
+% Nextwave - Project Proposal / Synopsis
+% Build:  pdflatex Nextwave_Project_Synopsis.tex   (run twice so the long table settles)
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}                 % Times body text
+\usepackage[scaled=0.92]{helvet}      % Helvetica for headings and diagrams
+\usepackage[a4paper,left=1.3cm,right=1.3cm,top=1.3cm,bottom=1.3cm]{geometry}
+\usepackage{array,longtable,enumitem,xcolor,url}
+\usepackage{tikz}
+\usetikzlibrary{calc,arrows.meta}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\urlstyle{same}
+\hyphenpenalty=10000 \exhyphenpenalty=10000 \emergencystretch=3em   % no hyphenated words
+
+% ---------------------------------------------------------------------------
+% Fill these in before submitting (left blank on purpose)
+% ---------------------------------------------------------------------------
+\newcommand{\AcademicSession}{}      % e.g. 2026--27
+\newcommand{\ProjectID}{}            % given by the department
+\newcommand{\FacultyAnswer}{}        % e.g. Yes, Mr. / Ms. <name>.
+\newcommand{\ProjectTitle}{Nextwave - Real time messaging, Build to scale}
+\newcommand{\TeamLeader}{Mohit Nayal}
+
+% ---------------------------------------------------------------------------
+% Table helpers
+% ---------------------------------------------------------------------------
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.3}
+\newlength{\fullw}
+\setlength{\fullw}{\dimexpr\textwidth-2\tabcolsep-2\arrayrulewidth\relax}
+\newcommand{\fullrow}[1]{\multicolumn{5}{|p{\fullw}|}{#1}\\\hline}
+\newcommand{\field}[2]{\fullrow{\textbf{#1}\newline #2}}
+\newcommand{\tall}{\rule[-0.40cm]{0pt}{1.05cm}}
+\newcommand{\pagetitle}[1]{\begin{center}{\sffamily\bfseries\Large #1}\end{center}\vspace{-2pt}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}m{#1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}m{#1}}
+% same, but every cell carries a strut so the tall team / planning rows stay level
+\newcolumntype{T}[1]{>{\centering\arraybackslash\tall}m{#1}}
+\newcolumntype{S}[1]{>{\raggedright\arraybackslash\tall}m{#1}}
+
+% ---------------------------------------------------------------------------
+% Diagram helpers
+% ---------------------------------------------------------------------------
+\definecolor{entfill}{RGB}{221,227,238}
+\definecolor{entshadow}{RGB}{150,160,185}
+\definecolor{ink}{RGB}{30,36,50}
+\tikzset{
+  diagram/.style={font=\sffamily\scriptsize, draw=ink, text=ink, line width=0.6pt,
+                  >={Latex[length=2.2mm,width=1.6mm]}},
+  flow/.style={font=\sffamily\scriptsize, align=center, inner sep=1.5pt, text width=#1},
+  rel/.style={font=\sffamily\tiny, inner sep=1.5pt},
+}
+
+% external entity: name, centre x, centre y, width, height, label
+\newcommand{\ext}[6]{%
+  \fill[entshadow] (#2-#4/2+0.09,#3-#5/2-0.09) rectangle ++(#4,#5);
+  \node[draw=ink, line width=0.9pt, fill=entfill, minimum width=#4cm, minimum height=#5cm,
+        inner sep=0pt, font=\sffamily\footnotesize\bfseries, align=center] (#1) at (#2,#3) {#6};}
+
+% process: centre x, centre y, width, height, number, label
+\newcommand{\proc}[6]{%
+  \begin{scope}
+    \clip[rounded corners=5pt] (#1-#3/2,#2-#4/2) rectangle ++(#3,#4);
+    \fill[white] (#1-#3/2,#2-#4/2) rectangle ++(#3,#4);
+    \fill[entfill!45] (#1-#3/2,#2+#4/2-0.38) rectangle ++(#3,0.38);
+  \end{scope}
+  \draw[line width=0.8pt] (#1-#3/2,#2+#4/2-0.38) -- ++(#3,0);
+  \draw[line width=0.8pt, rounded corners=5pt] (#1-#3/2,#2-#4/2) rectangle ++(#3,#4);
+  \node[font=\sffamily\scriptsize\bfseries] at (#1,#2+#4/2-0.19) {#5};
+  \node[font=\sffamily\footnotesize, align=center] at (#1,#2-0.19) {#6};}
+
+% data store: left x, centre y, width, id, label
+\newcommand{\store}[5]{%
+  \fill[entfill!40] (#1,#2-0.35) rectangle ++(#3,0.7);
+  \fill[white] (#1,#2-0.35) rectangle ++(0.6,0.7);
+  \draw[line width=0.8pt] (#1+#3,#2+0.35) -- (#1,#2+0.35) -- (#1,#2-0.35) -- (#1+#3,#2-0.35);
+  \draw[line width=0.8pt] (#1+0.6,#2+0.35) -- (#1+0.6,#2-0.35);
+  \node[font=\sffamily\scriptsize\bfseries] at (#1+0.3,#2) {#4};
+  \node[font=\sffamily\scriptsize, align=center] at (#1+0.3+#3/2,#2) {#5};}
+
+% one Level 1 row: y, student in, student out, right in, right out
+\newcommand{\flowrow}[5]{%
+  \draw[->] (2.0,#1+0.55) -- (5.3,#1+0.55);
+  \node[flow=3.1cm, anchor=south] at (3.65,#1+0.57) {#2};
+  \draw[->] (5.3,#1-0.55) -- (2.09,#1-0.55);
+  \node[flow=3.1cm, anchor=north] at (3.65,#1-0.57) {#3};
+  \draw[->] (15.5,#1+0.55) -- (8.5,#1+0.55);
+  \node[flow=3.2cm, anchor=south] at (13.8,#1+0.57) {#4};
+  \draw[->] (8.5,#1-0.55) -- (15.5,#1-0.55);
+  \node[flow=3.2cm, anchor=north] at (13.8,#1-0.57) {#5};
+  \draw[<->] (8.5,#1) -- (9.1,#1);}
+
+% ERD entity: left x, top y, height, title, {key/attribute, ...}
+\newcommand{\entity}[5]{%
+  \fill[white] (#1,#2) rectangle ++(3.8,-#3);
+  \fill[entfill] (#1,#2) rectangle ++(3.8,-0.5);
+  \draw[line width=0.3pt, black!45] (#1+0.85,#2-0.5) -- (#1+0.85,#2-#3);
+  \draw[line width=0.9pt] (#1,#2) rectangle ++(3.8,-#3);
+  \draw[line width=0.9pt] (#1,#2-0.5) -- ++(3.8,0);
+  \node[font=\sffamily\footnotesize\bfseries] at (#1+1.9,#2-0.25) {#4};
+  \foreach \k/\t [count=\i] in {#5} {
+    \node[font=\sffamily\tiny\bfseries, anchor=base] at (#1+0.425,#2-0.42-\i*0.35) {\k};
+    \node[font=\sffamily\scriptsize, anchor=base west] at (#1+0.93,#2-0.42-\i*0.35) {\t};
+  }}
+
+% crow's foot markers: type (one | zo | zm | om), x, y, angle pointing away from the box
+\newcommand{\cfone}{\draw (0.16,-0.13)--(0.16,0.13); \draw (0.28,-0.13)--(0.28,0.13);}
+\newcommand{\cfzo}{\draw (0.15,-0.13)--(0.15,0.13); \draw[fill=white] (0.34,0) circle (0.085);}
+\newcommand{\cfzm}{\draw (0.22,0)--(0,0.14) (0.22,0)--(0,-0.14); \draw[fill=white] (0.32,0) circle (0.085);}
+\newcommand{\cfom}{\draw (0.22,0)--(0,0.14) (0.22,0)--(0,-0.14); \draw (0.30,-0.13)--(0.30,0.13);}
+\newcommand{\cf}[4]{\begin{scope}[shift={(#2,#3)}, rotate=#4]\csname cf#1\endcsname\end{scope}}
+\newcommand{\pk}[1]{\underline{#1}}
+\newcommand{\rd}{\,\textperiodcentered\,}
+
+\begin{document}
+
+% ===========================================================================
+% PAGE 1-2: PROPOSAL
+% ===========================================================================
+\pagetitle{Project Proposal/Synopsis}
+{\sffamily\bfseries\small Academic session: \AcademicSession}
+\vspace{8pt}
+
+\begin{longtable}{|p{1.0cm}|T{2.3cm}|T{3.9cm}|S{5.9cm}|T{\dimexpr\textwidth-10\tabcolsep-6\arrayrulewidth-13.1cm\relax}|}
+\hline
+\multicolumn{5}{|c|}{\textbf{Team Details}}\\\hline
+\textbf{S.No} & \multicolumn{1}{l|}{\textbf{Roll Number}} & \multicolumn{1}{l|}{\textbf{Name}} &
+\multicolumn{1}{l|}{\textbf{Email}} & \multicolumn{1}{l|}{\textbf{Contact number}}\\\hline
+1 & 2361345 & Mohit Nayal        & \url{mohitnayal865@gmail.com}       & 9058591889\\\hline
+2 & 2361335 & Mayank Singh Negi  & \url{mnegi1723@gmail.com}           & 8279906463\\\hline
+3 & 2361394 & Piyush Naula       & \url{thakurnaula001@gmail.com}      & 9259449864\\\hline
+4 & 2361297 & Lalit Palariya     & \url{lalitpalariya2721@gmail.com}   & 7017024178\\\hline
+\multicolumn{5}{|c|}{\textbf{Project Details}}\\\hline
+\field{Title:}{\ProjectTitle}
+\field{Technologies to be used:}{React, TypeScript, Vite, Tailwind CSS, TanStack Query and Excalidraw;
+Node.js, NestJS, Socket.IO, Prisma, PostgreSQL, Redis and BullMQ; LiveKit (WebRTC), S3-compatible
+object storage, Docker and Nginx.}
+\fullrow{\textbf{Brief Description of the Project (Point-wise):}
+  \begin{enumerate}[nosep,leftmargin=1.9em,topsep=1pt]
+    \item Provide direct, group and section chat for a university, open only to university email accounts.
+    \item Deliver every message in order, without loss or duplication, and resend unsent messages after a reconnect.
+    \item Send announcements to a course, year or section, with read counts and must-acknowledge notices.
+    \item Run online classes with audio, video, host controls and a shared whiteboard on which the
+          server checks each edit against the owner of the element.
+    \item Record attendance by teacher roll call, CSV import or an online-class presence check,
+          followed by review, finalize, CSV export and student appeals.
+    \item Keep an append-only audit log of every attendance change and administrative action.
+    \item Scale out with identical API copies that share chat rooms through Redis, and a separate
+          worker for background jobs.
+  \end{enumerate}}
+\fullrow{\textbf{Whether compared with any existing system (URL / link or citation):}\newline
+  Yes. Nextwave is compared with WhatsApp Communities, Microsoft Teams for Education and Google Classroom.
+  \par\vspace{4pt}
+  {\small\renewcommand{\arraystretch}{1.15}%
+  \begin{tabular}{|>{\raggedright\arraybackslash}p{2.9cm}|>{\raggedright\arraybackslash}p{6.4cm}|>{\raggedright\arraybackslash}p{\dimexpr\fullw-9.3cm-6\tabcolsep-4\arrayrulewidth-3pt\relax}|}
+  \hline
+  \textbf{System} & \textbf{How the system works} & \textbf{Comparison with Nextwave}\\\hline
+  WhatsApp Communities [1] &
+  Members join with a phone number. A community collects related groups under one announcement
+  group, and group admins add members or share an invite link. &
+  Nextwave admits only university email accounts and builds each section chat from the roster.
+  A notice is sent to a course, year or section and can require an acknowledgement.\\\hline
+  Microsoft Teams for Education [2] &
+  Each class is a team with channels, chat, meetings and assignments. A meeting organiser can
+  download an attendance report of join and leave times. &
+  Nextwave turns online-class presence into an attendance register that the teacher reviews and
+  finalizes. Classroom roll call uses the same register, and a student can appeal a mark.\\\hline
+  Google Classroom [3] &
+  A teacher creates a class and students join with a class code. The teacher posts announcements
+  and assignments on the class stream and can open a Google Meet link. &
+  Nextwave adds real-time chat with ordered delivery, and a shared whiteboard on which the server
+  accepts or reverts each edit according to the owner of the element.\\\hline
+  \end{tabular}}
+  \par\vspace{3pt}
+  {\small\textbf{Sources:}\newline
+  [1] \url{https://www.whatsapp.com/communities}\newline
+  [2] \url{https://www.microsoft.com/en-us/education/products/teams}\newline
+  [3] \url{https://edu.google.com/workspace-for-education/products/classroom/}}}
+\field{Whether discussed with any Faculty Member (NAME):}{\FacultyAnswer}
+\field{Whether proposed work is extension of internship work:}{No.}
+\field{Any previous work with proposed technologies:}{None.}
+\field{Whether crude DFD / ERD are prepared:}{Yes. The Level 0 and Level 1 data flow diagrams and the
+entity relationship diagram are attached after the work distribution plan.}
+\end{longtable}
+
+\vspace{4pt}
+\begin{tabular}{|S{\dimexpr0.43\textwidth-2\tabcolsep-\arrayrulewidth\relax}|S{\dimexpr0.285\textwidth-2\tabcolsep-\arrayrulewidth\relax}|S{\dimexpr0.285\textwidth-2\tabcolsep-2\arrayrulewidth\relax}|}
+\hline
+\multicolumn{3}{|c|}{\textbf{Planning Details}}\\\hline
+\multicolumn{1}{|l|}{\textbf{Phase}} & \multicolumn{1}{l|}{\textbf{From}} & \multicolumn{1}{l|}{\textbf{To}}\\\hline
+Literature Survey & 15 Jul 2026 & 31 Jul 2026\\\hline
+Design            & 01 Aug 2026 & 31 Aug 2026\\\hline
+Implementation-1  & 01 Sep 2026 & 31 Oct 2026\\\hline
+Implementation-2  & 01 Nov 2026 & 31 Dec 2026\\\hline
+Implementation-3  & 01 Jan 2027 & 15 Feb 2027\\\hline
+Testing           & 16 Feb 2027 & 31 Mar 2027\\\hline
+Submission        & 01 Apr 2027 & 15 Apr 2027\\\hline
+\end{tabular}
+
+% ===========================================================================
+% WORK DISTRIBUTION PLAN
+% ===========================================================================
+\newpage
+\pagetitle{WORK DISTRIBUTION PLAN}
+
+\begin{tabular}{|L{1.0cm}|L{3.0cm}|L{5.6cm}|L{3.6cm}|L{\dimexpr\textwidth-10\tabcolsep-6\arrayrulewidth-13.2cm\relax}|}
+\hline
+\multicolumn{3}{|l|}{\textbf{PROJECT ID:} \ProjectID} & \multicolumn{2}{l|}{\textbf{TEAM LEADER:} \TeamLeader}\\\hline
+\multicolumn{5}{|p{\fullw}|}{\textbf{PROJECT TITLE:}\newline \ProjectTitle}\\\hline
+\textbf{S.No} & \textbf{MODULE NAME(S)} & \textbf{FUNCTIONALITIES} & \textbf{TECHNOLOGIES USED} & \textbf{TEAM MEMBER}\\\hline
+1 & Realtime chat and messaging &
+\vspace{4pt}Conversations, ordered message delivery, offline outbox and resend, read receipts,
+file sharing and moderation.\vspace{4pt} &
+NestJS, Socket.IO, Redis, PostgreSQL, React & Mohit Nayal (TL)\\\hline
+2 & Online classes and whiteboard &
+\vspace{4pt}Class scheduling, join access checks, host controls, server-checked whiteboard edits
+and the presence check.\vspace{4pt} &
+LiveKit, Excalidraw, Socket.IO, Redis, React & Mayank Singh Negi\\\hline
+3 & Attendance and reports &
+\vspace{4pt}Roll call, CSV import, review and finalize, appeals, CSV export, student and faculty
+reports and the audit log.\vspace{4pt} &
+NestJS, Prisma, PostgreSQL, React, Tailwind CSS & Piyush Naula\\\hline
+4 & Accounts, organisation and announcements &
+\vspace{4pt}Sign-up with emailed code, sessions, organisation tree, roster import, targeted
+notices and push notifications.\vspace{4pt} &
+NestJS, Prisma, PostgreSQL, BullMQ, Web Push & Lalit Palariya\\\hline
+\end{tabular}
+
+% ===========================================================================
+% DFD LEVEL 0
+% ===========================================================================
+\newpage
+\pagetitle{DATA FLOW DIAGRAM}
+
+\begin{tabular}{|p{\fullw}|}
+\hline
+\centering\textbf{Level 0 -- Context Diagram}\tabularnewline\hline
+\centering\vspace{6pt}
+\begin{tikzpicture}[diagram]
+  \ext{adm}{8.75}{4.3}{3.0}{1.2}{Admin}
+  \ext{stu}{1.2}{0}{2.4}{1.3}{Student}
+  \ext{fac}{16.3}{0}{2.4}{1.3}{Faculty /\\Head}
+  \proc{8.75}{0}{3.4}{2.5}{0}{Nextwave Campus\\Messaging Platform}
+
+  \draw[->] (2.4,0.45) -- (7.05,0.45);
+  \node[flow=4.4cm, anchor=south] at (4.72,0.47)
+    {sign-up details, messages, read receipts, acknowledgements, whiteboard edits, presence answers, appeals};
+  \draw[->] (7.05,-0.45) -- (2.49,-0.45);
+  \node[flow=4.4cm, anchor=north] at (4.72,-0.47)
+    {account status, messages, notices, class access, own attendance, appeal decisions};
+
+  \draw[->] (15.1,0.45) -- (10.45,0.45);
+  \node[flow=4.4cm, anchor=south] at (12.78,0.47)
+    {messages, moderation actions, notices, class controls, attendance marks, appeal decisions};
+  \draw[->] (10.45,-0.45) -- (15.1,-0.45);
+  \node[flow=4.4cm, anchor=north] at (12.78,-0.47)
+    {messages, read and acknowledgement counts, class activity, registers, reports};
+
+  \draw[->] (8.35,3.7) -- (8.35,1.25);
+  \node[flow=3.6cm, anchor=east, align=right] at (8.3,2.5)
+    {organisation structure, roster file, staff accounts, policies};
+  \draw[->] (9.15,1.25) -- (9.15,3.61);
+  \node[flow=3.6cm, anchor=west, align=left] at (9.2,2.5)
+    {pending approvals, audit log, system health};
+\end{tikzpicture}
+\vspace{4pt}\tabularnewline\hline
+\textbf{\ \ Notation (Gane \& Sarson)}\par\vspace{4pt}
+\centering
+\begin{tikzpicture}[diagram]
+  \ext{e}{0.9}{0}{1.6}{0.6}{Entity}
+  \node[anchor=west] at (1.9,0) {External entity};
+  \proc{5.6}{0}{1.9}{0.9}{n.0}{}
+  \node[anchor=west] at (6.75,0) {Process};
+  \store{9.0}{0}{2.3}{Dn}{}
+  \node[anchor=west] at (11.5,0) {Data store};
+  \draw[->] (13.6,0) -- (15.0,0);
+  \node[anchor=west] at (15.15,0) {Data flow};
+\end{tikzpicture}
+\vspace{4pt}\tabularnewline\hline
+\vspace{-6pt}
+The whole platform is shown as one process (0). Three external entities exchange data with it: the
+\textbf{Student}, who signs up, chats, reads notices, joins online classes and appeals attendance marks; the
+\textbf{Faculty / Head}, who chats, posts notices, hosts classes and records attendance; and the
+\textbf{Admin}, who maintains the organisation structure, roster, staff accounts and policies.\par\vspace{3pt}
+Every flow shown here is decomposed in the Level 1 diagram on the next page, so both levels stay balanced.
+\vspace{3pt}\tabularnewline\hline
+\end{tabular}
+
+% ===========================================================================
+% DFD LEVEL 1
+% ===========================================================================
+\newpage
+\pagetitle{DATA FLOW DIAGRAM}
+
+\begin{tabular}{|p{\fullw}|}
+\hline
+\centering\textbf{Level 1 -- Process Decomposition}\tabularnewline\hline
+\centering\vspace{6pt}
+\begin{tikzpicture}[diagram]
+  % external entities
+  \ext{stu}{1.0}{7.0}{2.0}{14.0}{Student}
+  \ext{adm}{16.5}{13.0}{2.0}{1.8}{Admin}
+  \ext{fac}{16.5}{5.5}{2.0}{11.0}{Faculty /\\Head}
+
+  % processes and their stores
+  \proc{6.9}{13.0}{3.2}{1.6}{1.0}{Manage Accounts\\\& Organisation}
+  \proc{6.9}{10.0}{3.2}{1.6}{2.0}{Exchange Messages\\(Realtime Gateway)}
+  \proc{6.9}{7.0}{3.2}{1.6}{3.0}{Publish\\Announcements}
+  \proc{6.9}{4.0}{3.2}{1.6}{4.0}{Conduct Online\\Class}
+  \proc{6.9}{1.0}{3.2}{1.6}{5.0}{Record \& Review\\Attendance}
+  \store{9.1}{13.0}{3.0}{D1}{Users, Org Units\\\& Audit Log}
+  \store{9.1}{10.0}{3.0}{D2}{Conversations\\\& Messages}
+  \store{9.1}{7.0}{3.0}{D3}{Announcements\\\& Receipts}
+  \store{9.1}{4.0}{3.0}{D4}{Meetings \&\\Whiteboard}
+  \store{9.1}{1.0}{3.0}{D5}{Attendance\\Records \& Appeals}
+
+  % flows: y, student in, student out, right in, right out
+  \flowrow{13.0}{sign-up details,\\emailed code}{account status,\\section placement}
+                {organisation structure, roster file, staff accounts, policies}
+                {pending approvals, audit log, system health}
+  \flowrow{10.0}{messages,\\read receipts}{ordered messages,\\delivery status}
+                {messages,\\moderation actions}{ordered messages,\\read counts}
+  \flowrow{7.0}{read and\\acknowledgement}{targeted notices,\\push alerts}
+               {notice, target units,\\reminders}{read and\\acknowledgement counts}
+  \flowrow{4.0}{join request, whiteboard edits, presence answer}{class access, accepted edits, reverted edits}
+               {class schedule, host controls, whiteboard mode}{participants,\\whiteboard activity}
+  \flowrow{1.0}{appeal with reason}{own attendance,\\appeal decision}
+               {roll-call marks or CSV, changes, appeal decisions}{class register, reports,\\CSV export}
+
+  % process-to-process flows
+  \draw[->] (6.9,12.2) -- (6.9,10.8);
+  \node[flow=2.4cm, anchor=west, align=left] at (6.95,11.5) {section members};
+  \draw[->] (6.9,3.2) -- (6.9,1.8);
+  \node[flow=2.6cm, anchor=west, align=left] at (6.95,2.5) {presence snapshot,\\join and leave minutes};
+\end{tikzpicture}
+\vspace{4pt}\tabularnewline\hline
+\vspace{-6pt}
+Processes 1.0--5.0 refine process 0. D1--D5 are groups of tables in one PostgreSQL database. The live
+whiteboard is held in Redis and written to D4 about every two seconds, and uploaded files are kept in
+object storage.\par\vspace{3pt}
+Process 1.0 passes section members to 2.0, so each section chat follows the roster. Process 4.0 passes
+the presence snapshot and each student's join and leave minutes to 5.0, which turns them into marks for
+the teacher to review. Processes 2.0--5.0 also read the user's role and section from D1 and write audit
+rows to it; these flows are not drawn so that lines do not cross.
+\vspace{3pt}\tabularnewline\hline
+\end{tabular}
+
+% ===========================================================================
+% ERD
+% ===========================================================================
+\newpage
+\pagetitle{ENTITY RELATIONSHIP DIAGRAM}
+
+\begin{tabular}{|p{\fullw}|}
+\hline
+\centering\vspace{4pt}
+\begin{tikzpicture}[diagram, line width=0.7pt]
+  % ---- relationship lines (drawn first, markers and boxes go on top) ----
+  \draw (6.85,-0.9) -- (4.8,-0.9);                                             % User - Announcement
+  \draw (6.85,-1.7) -- (5.4,-1.7) -- (5.4,-5.3) -- (4.8,-5.3);                 % User - ConversationMember
+  \draw (6.85,-2.5) -- (6.1,-2.5) -- (6.1,-9.3) -- (4.8,-9.3);                 % User - Message
+  \draw (8.75,-3.4) -- (8.75,-5.6);                                            % User - UnitMember
+  \draw (8.75,-7.2) -- (8.75,-13.35);                                          % UnitMember - OrgUnit
+  \draw (6.85,-14.1) -- (4.8,-14.1);                                           % OrgUnit - Conversation
+  \draw (8.75,-16.05) -- (8.75,-17.5);                                         % OrgUnit - AnnouncementTarget
+  \draw (6.85,-15.4) -- (6.2,-15.4) -- (6.2,-16.6) -- (7.6,-16.6) -- (7.6,-16.05); % OrgUnit parent
+  \draw (1.0,-1.5) -- (0.15,-1.5) -- (0.15,-18.1) -- (6.85,-18.1);             % Announcement - Target
+  \draw (1.0,-5.65) -- (0.5,-5.65) -- (0.5,-14.7) -- (1.0,-14.7);              % ConversationMember - Conversation
+  \draw (2.9,-13.35) -- (2.9,-11.7);                                           % Conversation - Message
+  \draw (10.65,-0.9) -- (12.7,-0.9);                                           % User - Appeal
+  \draw (10.65,-1.7) -- (12.1,-1.7) -- (12.1,-5.3) -- (12.7,-5.3);             % User - Record
+  \draw (10.65,-2.5) -- (11.4,-2.5) -- (11.4,-9.2) -- (12.7,-9.2);             % User - Session
+  \draw (14.6,-8.3) -- (14.6,-7.0);                                            % Session - Record
+  \draw (16.5,-10.0) -- (17.0,-10.0) -- (17.0,-1.5) -- (16.5,-1.5);            % Session - Appeal
+  \draw (14.6,-12.05) -- (14.6,-13.35);                                        % Session - Meeting
+  \draw (10.65,-13.9) -- (11.9,-13.9) -- (11.9,-11.3) -- (12.7,-11.3);         % OrgUnit - Session
+  \draw (10.65,-15.0) -- (12.7,-15.0);                                         % OrgUnit - Meeting
+  \draw (16.5,-15.0) -- (17.35,-15.0) -- (17.35,0.6) -- (8.75,0.6) -- (8.75,0);% Meeting - User (host)
+
+  % ---- cardinality markers ----
+  \cf{one}{6.85}{-0.9}{180}   \cf{zm}{4.8}{-0.9}{0}
+  \cf{one}{6.85}{-1.7}{180}   \cf{zm}{4.8}{-5.3}{0}
+  \cf{zo}{6.85}{-2.5}{180}    \cf{zm}{4.8}{-9.3}{0}
+  \cf{one}{8.75}{-3.4}{-90}   \cf{zm}{8.75}{-5.6}{90}
+  \cf{zm}{8.75}{-7.2}{-90}    \cf{one}{8.75}{-13.35}{90}
+  \cf{zo}{6.85}{-14.1}{180}   \cf{zm}{4.8}{-14.1}{0}
+  \cf{one}{8.75}{-16.05}{-90} \cf{zm}{8.75}{-17.5}{90}
+  \cf{zo}{6.85}{-15.4}{180}   \cf{zm}{7.6}{-16.05}{-90}
+  \cf{one}{1.0}{-1.5}{180}    \cf{zm}{6.85}{-18.1}{180}
+  \cf{zm}{1.0}{-5.65}{180}    \cf{one}{1.0}{-14.7}{180}
+  \cf{one}{2.9}{-13.35}{90}   \cf{zm}{2.9}{-11.7}{-90}
+  \cf{one}{10.65}{-0.9}{0}    \cf{zm}{12.7}{-0.9}{180}
+  \cf{one}{10.65}{-1.7}{0}    \cf{zm}{12.7}{-5.3}{180}
+  \cf{one}{10.65}{-2.5}{0}    \cf{zm}{12.7}{-9.2}{180}
+  \cf{one}{14.6}{-8.3}{90}    \cf{zm}{14.6}{-7.0}{-90}
+  \cf{one}{16.5}{-10.0}{0}    \cf{zm}{16.5}{-1.5}{0}
+  \cf{zo}{14.6}{-12.05}{-90}  \cf{zo}{14.6}{-13.35}{90}
+  \cf{one}{10.65}{-13.9}{0}   \cf{zm}{12.7}{-11.3}{180}
+  \cf{zo}{10.65}{-15.0}{0}    \cf{zm}{12.7}{-15.0}{180}
+  \cf{zm}{16.5}{-15.0}{0}     \cf{one}{8.75}{0}{90}
+
+  % ---- relationship labels ----
+  \node[rel, anchor=south] at (5.83,-0.88) {posts\rd authorId};
+  \node[rel, rotate=90, anchor=south] at (5.4,-3.5) {joins\rd userId};
+  \node[rel, rotate=90, anchor=north] at (6.1,-6.4) {sends\rd senderId};
+  \node[rel, anchor=west] at (8.85,-4.5) {belongs to\rd userId};
+  \node[rel, anchor=west] at (8.85,-10.3) {has members\rd unitId};
+  \node[rel, anchor=south] at (5.83,-14.05) {has chat\rd unitId};
+  \node[rel, anchor=west] at (8.85,-16.78) {targeted by\rd unitId};
+  \node[rel, anchor=north] at (6.75,-16.62) {parent\rd parentId};
+  \node[rel, anchor=south] at (3.5,-18.08) {sent to\rd announcementId};
+  \node[rel, rotate=90, anchor=north] at (0.5,-10.0) {has members\rd conversationId};
+  \node[rel, anchor=west] at (3.0,-12.52) {contains\rd conversationId};
+  \node[rel, anchor=south] at (11.67,-0.88) {files\rd studentId};
+  \node[rel, rotate=90, anchor=north] at (12.1,-3.45) {is marked\rd studentId};
+  \node[rel, rotate=90, anchor=south] at (11.4,-6.2) {teaches\rd teacherId};
+  \node[rel, anchor=west] at (14.7,-7.65) {has\rd sessionId};
+  \node[rel, rotate=90, anchor=south] at (17.0,-5.65) {receives\rd sessionId};
+  \node[rel, anchor=west] at (14.7,-12.7) {for\rd meetingId (UQ)};
+  \node[rel, rotate=90, anchor=north] at (11.9,-12.65) {holds\rd sectionId};
+  \node[rel, anchor=south] at (11.67,-14.98) {holds\rd unitId};
+  \node[rel, anchor=south] at (13.0,0.62) {hosts\rd hostId};
+
+  % ---- entities ----
+  \entity{1.0}{0}{3.0}{Announcement}{PK/\pk{id}, FK/authorId, /title, /body, /priority, /requiresAck, /createdAt}
+  \entity{1.0}{-4.3}{2.7}{ConversationMember}{{PK, FK}/\pk{conversationId}, {PK, FK}/\pk{userId}, /role,
+      /lastReadSeq, /lastDeliveredSeq, /removedAt}
+  \entity{1.0}{-8.3}{3.4}{Message}{PK/\pk{id}, FK/conversationId, FK/senderId, /seq, /clientMsgId, /type, /body, /createdAt}
+  \entity{1.0}{-13.35}{2.7}{Conversation}{PK/\pk{id}, FK/unitId, /type, /title, /lastSeq, /lastMessageAt}
+
+  \entity{6.85}{0}{3.4}{User}{PK/\pk{id}, UQ/email, /name, /passwordHash, /role, /status, UQ/enrollmentId, /createdAt}
+  \entity{6.85}{-5.6}{1.6}{UnitMember}{{PK, FK}/\pk{unitId}, {PK, FK}/\pk{userId}, /memberRole}
+  \entity{6.85}{-13.35}{2.7}{OrgUnit}{PK/\pk{id}, FK/parentId, /type, /name, /path, /archivedAt}
+  \entity{6.85}{-17.5}{1.25}{AnnouncementTarget}{{PK, FK}/\pk{announcementId}, {PK, FK}/\pk{unitId}}
+
+  \entity{12.7}{0}{3.0}{AttendanceAppeal}{PK/\pk{id}, FK/sessionId, FK/studentId, /reason, /status, /teacherReply, /decidedAt}
+  \entity{12.7}{-4.3}{2.7}{AttendanceRecord}{{PK, FK}/\pk{sessionId}, {PK, FK}/\pk{studentId}, /status, /decidedBy, /note, /updatedBy}
+  \entity{12.7}{-8.3}{3.75}{AttendanceSession}{PK/\pk{id}, FK/sectionId, FK/teacherId, {FK, UQ}/meetingId, /subjectId,
+      /mode, /status, /requestId, /opensAt}
+  \entity{12.7}{-13.35}{3.4}{Meeting}{PK/\pk{id}, FK/hostId, FK/unitId, /title, /access, /canvasMode, /status, /startsAt}
+\end{tikzpicture}
+\vspace{2pt}\tabularnewline\hline
+\textbf{\ \ Cardinality (crow's foot)}\par\vspace{5pt}
+\centering
+\begin{tikzpicture}[diagram, line width=0.7pt]
+  \draw (0,0) -- (1.0,0);    \cf{one}{1.0}{0}{180}  \node[anchor=west] at (1.25,0) {exactly one};
+  \draw (4.2,0) -- (5.2,0);  \cf{zo}{5.2}{0}{180}   \node[anchor=west] at (5.45,0) {zero or one};
+  \draw (8.4,0) -- (9.4,0);  \cf{zm}{9.4}{0}{180}   \node[anchor=west] at (9.65,0) {zero or many};
+  \draw (12.6,0) -- (13.6,0);\cf{om}{13.6}{0}{180}  \node[anchor=west] at (13.85,0) {one or many};
+\end{tikzpicture}
+\vspace{3pt}\tabularnewline\hline
+\vspace{-6pt}
+The diagram shows 12 core tables of the 49 in the schema. PK marks a primary key, FK a foreign key and UQ a
+unique column. UnitMember, ConversationMember, AnnouncementTarget and AttendanceRecord use a composite
+primary key. OrgUnit.parentId links a unit to its parent and forms the University, Course, Year and Section tree.\par\vspace{3pt}
+In Message, (conversationId, seq) and (senderId, clientMsgId) are unique, which keeps messages ordered and
+free of duplicates. AttendanceSession.meetingId is unique, so an online class has at most one attendance
+session. Subject, the whiteboard tables and the meeting chat link (Conversation.meetingId) are not drawn.
+\vspace{3pt}\tabularnewline\hline
+\end{tabular}
+
+\end{document}

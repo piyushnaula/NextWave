@@ -113,7 +113,7 @@ describe('joining (access matrix)', () => {
     const host = await join(teacher, m.body.id).expect(200);
     expect(host.body).toMatchObject({ role: 'host', identity: teacher.id, micAllowed: true, meeting: { status: 'LIVE' } });
     const hc = claims(host.body.token);
-    expect(hc).toMatchObject({ sub: teacher.id, name: 'Dr. Meera Joshi', video: { roomAdmin: true, canPublishData: true, canUpdateOwnMetadata: false } });
+    expect(hc).toMatchObject({ sub: teacher.id, name: 'Dr. Meera Joshi', video: { roomAdmin: false, canPublishData: true, canUpdateOwnMetadata: false } });
     expect(hc.video.canPublishSources).toEqual(expect.arrayContaining(['camera', 'microphone', 'screen_share']));
     const note = await prisma.notification.findFirst({ where: { userId: s.id, category: 'MEETING' } });
     expect(note).toMatchObject({ title: 'DBMS · Normalization has started', link: `/meetings/${m.body.id}/room` });
@@ -196,6 +196,11 @@ describe('host controls', () => {
     expect((await http().post(`/api/v1/meetings/${id}/participants/${s.id}/remove`).set(auth(s2))).status).toBe(404);
     await http().post(`/api/v1/meetings/${id}/participants/${s.id}/remove`).set(auth(teacher)).expect(200);
     expect(lk.remove).toHaveBeenCalledWith(expect.stringMatching(/^nw-/), s.id);
+    // Review H5: the class chat goes with the room (they used to keep reading and posting).
+    const chat = await prisma.conversation.findUniqueOrThrow({ where: { meetingId: id } });
+    expect((await prisma.conversationMember.findUniqueOrThrow({ where: { conversationId_userId: { conversationId: chat.id, userId: s.id } } })).removedAt).not.toBeNull();
+    expect((await http().get(`/api/v1/conversations/${chat.id}/messages`).set(auth(s))).status).not.toBe(200);
+    expect((await http().get(`/api/v1/conversations/${chat.id}/messages`).set(auth(s2))).status).not.toBe(200); // never joined
     const again = await join(s, id);
     expect(again.status).toBe(403);
     expect(again.body.error.code).toBe('REMOVED_FROM_MEETING');

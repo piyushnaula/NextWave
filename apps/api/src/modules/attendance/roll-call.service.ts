@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import {
   CreateRollCallInput,
   CSV_IMPORT_LIMITS,
@@ -45,6 +46,7 @@ const istDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: IST });
  */
 @Injectable()
 export class RollCallService {
+  private readonly logger = new Logger(RollCallService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly org: OrgQueryService,
@@ -97,8 +99,21 @@ export class RollCallService {
     };
   }
 
+  /** The answer `create` gives, rebuilt for a session that already exists (repeated save). */
+  private async savedResult(sessionId: string) {
+    const s = await this.prisma.attendanceSession.findUniqueOrThrow({ where: { id: sessionId } });
+    const by = await this.prisma.attendanceRecord.groupBy({ by: ['status'], where: { sessionId }, _count: { _all: true } });
+    const n = (status: string) => by.find((x) => x.status === status)?._count._all ?? 0;
+    return { id: s.id, status: s.status, counts: { roster: s.rosterCount, present: n('PRESENT'), absent: n('ABSENT'), excused: n('EXCUSED') } };
+  }
+
   async create(user: AuthUser, input: CreateRollCallInput) {
     const { subject, section } = await this.assertTeaches(user, input.sectionId, input.subjectId);
+    // Same save sent again (lost response, double click): hand back the class already recorded.
+    if (input.requestId) {
+      const done = await this.prisma.attendanceSession.findUnique({ where: { teacherId_requestId: { teacherId: user.id, requestId: input.requestId } }, select: { id: true } });
+      if (done) return this.savedResult(done.id);
+    }
     const now = new Date();
     const classAt = input.classAt ? new Date(input.classAt) : now;
     if (classAt.getTime() > now.getTime() + CLOCK_SKEW_MS)
@@ -136,11 +151,49 @@ export class RollCallService {
     const tally = { PRESENT: 0, ABSENT: 0, EXCUSED: 0 };
     for (const m of input.marks) tally[m.status]++;
 
-    const session = await this.prisma.$transaction(async (tx) => {
+    let session: { id: string; status: string };
+    try {
+      session = await this.saveSession(user, input, { classAt, now, final, fileName, rosterCount: roster.length, lowWarningPct: policy.attendance.lowWarningPct, tally, subjectName: subject.shortName, sectionName: section.name });
+    } catch (err) {
+      // Two identical saves in flight: the unique (teacher, requestId) index lets one through.
+      if (input.requestId && err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const done = await this.prisma.attendanceSession.findUnique({ where: { teacherId_requestId: { teacherId: user.id, requestId: input.requestId } }, select: { id: true } });
+        if (done) return this.savedResult(done.id);
+      }
+      throw err;
+    }
+
+    const absent = input.marks.filter((m) => m.status === 'ABSENT').map((m) => m.studentId);
+    // The class is saved at this point. A failed alert must not turn the save into an error,
+    // or the teacher would save again.
+    await this.notifications
+      .notify({
+        userIds: absent,
+        category: 'ATTENDANCE',
+        kind: 'attendance_absent',
+        title: `Marked absent in ${subject.shortName} · ${dayLabel(classAt)}`,
+        body: `Think this is wrong? Appeal from My attendance within ${ROLL_CALL_MAX_DAYS_BACK} days.`,
+        link: '/attendance/me',
+        pref: 'attendanceOpen',
+        tag: `attendance-${session.id}`,
+      })
+      .catch((e: Error) => this.logger.warn(`absent alerts for ${session.id} failed: ${e.message}`));
+    this.realtime.toUser(user.id, Ev.badgesUpdate, {});
+    return { id: session.id, status: session.status, counts: { roster: roster.length, present: tally.PRESENT, absent: tally.ABSENT, excused: tally.EXCUSED } };
+  }
+
+  private saveSession(
+    user: AuthUser,
+    input: CreateRollCallInput,
+    c: { classAt: Date; now: Date; final: boolean; fileName?: string; rosterCount: number; lowWarningPct: number; tally: { PRESENT: number; ABSENT: number; EXCUSED: number }; subjectName: string; sectionName: string },
+  ) {
+    const { classAt, now, final, fileName, tally } = c;
+    return this.prisma.$transaction(async (tx) => {
       const s = await tx.attendanceSession.create({
         data: {
           sectionId: input.sectionId,
           subjectId: input.subjectId,
+          requestId: input.requestId ?? null,
           teacherId: user.id,
           mode: input.source,
           opensAt: classAt,
@@ -149,8 +202,8 @@ export class RollCallService {
           status: final ? 'FINAL' : 'REVIEW',
           finalizedAt: final ? now : null,
           finalizedBy: final ? user.id : null,
-          policy: { lowWarningPct: policy.attendance.lowWarningPct, ...(fileName ? { fileName } : {}) },
-          rosterCount: roster.length,
+          policy: { lowWarningPct: c.lowWarningPct, ...(fileName ? { fileName } : {}) },
+          rosterCount: c.rosterCount,
         },
       });
       await tx.attendanceRecord.createMany({
@@ -171,26 +224,12 @@ export class RollCallService {
           action: input.source === 'CSV_IMPORT' ? 'attendance.csv_import' : 'attendance.roll_call',
           entityType: 'attendance_session',
           entityId: s.id,
-          summary: `${subject.shortName} · ${section.name} · ${formatDate(classAt, 'DD/MM/YYYY')} — ${how}: ${tally.PRESENT} present, ${tally.ABSENT} absent, ${tally.EXCUSED} excused${final ? ', saved as final' : ''}`,
+          summary: `${c.subjectName} · ${c.sectionName} · ${formatDate(classAt, 'DD/MM/YYYY')} — ${how}: ${tally.PRESENT} present, ${tally.ABSENT} absent, ${tally.EXCUSED} excused${final ? ', saved as final' : ''}`,
         },
         tx,
       );
       return s;
     });
-
-    const absent = input.marks.filter((m) => m.status === 'ABSENT').map((m) => m.studentId);
-    await this.notifications.notify({
-      userIds: absent,
-      category: 'ATTENDANCE',
-      kind: 'attendance_absent',
-      title: `Marked absent in ${subject.shortName} · ${dayLabel(classAt)}`,
-      body: `Think this is wrong? Appeal from My attendance within ${ROLL_CALL_MAX_DAYS_BACK} days.`,
-      link: '/attendance/me',
-      pref: 'attendanceOpen',
-      tag: `attendance-${session.id}`,
-    });
-    this.realtime.toUser(user.id, Ev.badgesUpdate, {});
-    return { id: session.id, status: session.status, counts: { roster: roster.length, present: tally.PRESENT, absent: tally.ABSENT, excused: tally.EXCUSED } };
   }
 
   /**

@@ -4,6 +4,7 @@ import { Prisma, RecordStatus } from '@prisma/client';
 import { z } from 'zod';
 import { AuditService } from '../../audit/audit.service';
 import type { AuthUser } from '../../common/decorators/auth.decorators';
+import { decodeKeysetCursor } from '../../common/csv';
 import { AppError } from '../../common/errors/app-error';
 import { PrismaService } from '../../database/prisma.service';
 import { PolicyService } from '../../policy/policy.service';
@@ -37,9 +38,9 @@ export class AttendanceService {
       where: { id: sessionId },
       include: { subject: true, section: true, teacher: { select: { id: true, name: true } } },
     });
-    if (!s) throw AppError.notFound('Session not found.');
+    if (!s || s.section.orgId !== user.orgId) throw AppError.notFound('Session not found.');
     const isOwner = s.teacherId === user.id;
-    const isHead = user.role === 'HEAD' && (await this.org.canManageSection(user.id, 'HEAD', s.sectionId));
+    const isHead = await this.org.isHeadOfSection(user.id, user.role, s.sectionId);
     const isAdmin = user.role === 'ADMIN';
     if (!(isOwner || isHead || (isAdmin && mode === 'read'))) throw AppError.notFound('Session not found.');
     return s;
@@ -151,6 +152,18 @@ export class AttendanceService {
 
   // ───────────── human-in-the-loop edits ─────────────
 
+  /**
+   * Locks the session row for the rest of the transaction and refuses a FINAL session. The check
+   * in loadForStaff runs before the transaction, so without this an edit that started just before
+   * "Finalize" could still write afterwards and change a locked session. Finalize updates the same
+   * row, so it now waits for the edit (or the edit sees FINAL and stops).
+   */
+  private async lockEditable(tx: Prisma.TransactionClient, sessionId: string) {
+    const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status::text AS status FROM attendance_sessions WHERE id = ${sessionId}::uuid FOR UPDATE`;
+    if (!rows[0]) throw AppError.notFound('Session not found.');
+    if (rows[0].status === 'FINAL') throw AppError.conflict(ErrorCode.SESSION_FINAL, 'This session is final. Only an appeal or an admin unlock can change it.');
+  }
+
   async editRecord(user: AuthUser, sessionId: string, studentId: string, input: z.infer<typeof editRecordSchema>) {
     const s = await this.loadForStaff(user, sessionId, 'write');
     if (s.status === 'FINAL') throw AppError.conflict(ErrorCode.SESSION_FINAL, 'This session is final. Only an appeal or an admin unlock can change it.');
@@ -159,6 +172,7 @@ export class AttendanceService {
     if (rec.status === input.status && rec.note === input.note) return this.view(user, sessionId);
 
     await this.prisma.$transaction(async (tx) => {
+      await this.lockEditable(tx, sessionId);
       await tx.attendanceRecord.update({
         where: { sessionId_studentId: { sessionId, studentId } },
         data: { status: input.status as RecordStatus, decidedBy: 'TEACHER', note: input.note, updatedBy: user.id },
@@ -190,6 +204,7 @@ export class AttendanceService {
     const student = await this.prisma.user.findUniqueOrThrow({ where: { id: input.studentId } });
     const existing = await this.prisma.attendanceRecord.findUnique({ where: { sessionId_studentId: { sessionId, studentId: input.studentId } } });
     await this.prisma.$transaction(async (tx) => {
+      await this.lockEditable(tx, sessionId);
       await tx.attendanceRecord.upsert({
         where: { sessionId_studentId: { sessionId, studentId: input.studentId } },
         create: { sessionId, studentId: input.studentId, status: input.status as RecordStatus, decidedBy: 'TEACHER', reasonCodes: ['MANUAL_ADD'], note: input.note, updatedBy: user.id },
@@ -232,6 +247,11 @@ export class AttendanceService {
     const s = await this.loadForStaff(user, sessionId, 'write');
     if (s.mode === 'MEETING' && (await this.prisma.presenceCheck.count({ where: { sessionId, decidedAt: null } })))
       throw AppError.conflict(ErrorCode.CHECK_RUNNING, 'Wait for the presence check to finish before finalizing.');
+    // NOT_MARKED means "the system has not decided yet". Locked like that, the student is left out
+    // of every percentage but exported to the ERP as absent. Make the teacher (or a re-run) decide.
+    const undecided = await this.prisma.attendanceRecord.count({ where: { sessionId, status: 'NOT_MARKED' } });
+    if (undecided)
+      throw AppError.conflict(ErrorCode.CHECK_RUNNING, `${undecided} ${undecided === 1 ? 'student is' : 'students are'} not decided yet. Wait a moment and reload, or mark them by hand, then finalize.`);
     const counts = await this.lifecycle.counts(sessionId);
     const now = new Date();
     const ok = await this.prisma.$transaction(async (tx) => {
@@ -278,7 +298,7 @@ export class AttendanceService {
   async unlock(admin: AuthUser, sessionId: string, reason: string) {
     if (admin.role !== 'ADMIN') throw AppError.forbidden();
     const s = await this.prisma.attendanceSession.findUnique({ where: { id: sessionId }, include: { subject: true, section: true } });
-    if (!s) throw AppError.notFound('Session not found.');
+    if (!s || s.section.orgId !== admin.orgId) throw AppError.notFound('Session not found.');
     const ok = await this.prisma.$transaction(async (tx) => {
       const n = await tx.attendanceSession.updateMany({ where: { id: sessionId, status: 'FINAL' }, data: { status: 'UNLOCKED', unlockedBy: admin.id, unlockReason: reason } });
       if (n.count !== 1) return false;
@@ -301,9 +321,9 @@ export class AttendanceService {
     return { ok: true };
   }
 
-  async finalSessionsForAdmin() {
+  async finalSessionsForAdmin(orgId: string) {
     const rows = await this.prisma.attendanceSession.findMany({
-      where: { status: 'FINAL' },
+      where: { status: 'FINAL', section: { orgId } },
       include: { subject: true, section: { include: { parent: true } } },
       orderBy: { finalizedAt: 'desc' },
       take: 50,
@@ -317,16 +337,25 @@ export class AttendanceService {
   // ───────────── lists & export ─────────────
 
   async list(user: AuthUser, q: z.infer<typeof sessionsQuerySchema>) {
-    const scope = await this.org.manageableSectionIds(user.id, user.role);
+    // Who may see which sessions. Kept as its own clause and combined with AND below: the
+    // `sectionId` filter used to share a key with the head's scope and silently replaced it.
+    const scope: Prisma.AttendanceSessionWhereInput =
+      user.role === 'ADMIN'
+        ? { section: { orgId: user.orgId } }
+        : user.role === 'HEAD'
+          ? { OR: [{ teacherId: user.id }, { sectionId: { in: await this.org.headedSectionIds(user.id) } }] }
+          : { teacherId: user.id };
     const where: Prisma.AttendanceSessionWhereInput = {
-      ...(user.role === 'FACULTY' ? { teacherId: user.id } : scope === 'ALL' ? {} : { sectionId: { in: scope } }),
-      ...(q.status === 'REVIEW' ? { status: { in: ['REVIEW', 'UNLOCKED'] } } : q.status ? { status: q.status } : {}),
-      ...(q.sectionId ? { sectionId: q.sectionId } : {}),
-      ...(q.mode ? { mode: q.mode } : {}),
+      AND: [
+        scope,
+        q.status === 'REVIEW' ? { status: { in: ['REVIEW', 'UNLOCKED'] } } : q.status ? { status: q.status } : {},
+        q.sectionId ? { sectionId: q.sectionId } : {},
+        q.mode ? { mode: q.mode } : {},
+      ],
     };
-    const cursor = q.cursor ? (JSON.parse(Buffer.from(q.cursor, 'base64url').toString()) as { at: string; id: string }) : null;
+    const cursor = q.cursor ? decodeKeysetCursor(q.cursor) : null;
     const rows = await this.prisma.attendanceSession.findMany({
-      where: cursor ? { AND: [where, { OR: [{ opensAt: { lt: new Date(cursor.at) } }, { opensAt: new Date(cursor.at), id: { lt: cursor.id } }] }] } : where,
+      where: cursor ? { AND: [where, { OR: [{ opensAt: { lt: cursor.at } }, { opensAt: cursor.at, id: { lt: cursor.id } }] }] } : where,
       orderBy: [{ opensAt: 'desc' }, { id: 'desc' }],
       take: q.limit + 1,
       include: { subject: true, section: { include: { parent: true } } },

@@ -118,7 +118,7 @@ export class ReportsService {
     if (!section) throw AppError.notFound('Section not found.');
     if (user.role === 'ADMIN') return;
     if (await this.org.teaches(user.id, sectionId, subjectId)) return;
-    if (user.role === 'HEAD' && (await this.org.canManageSection(user.id, 'HEAD', sectionId)))
+    if (await this.org.isHeadOfSection(user.id, user.role, sectionId))
       return;
     throw AppError.notFound('Section not found.');
   }
@@ -629,8 +629,10 @@ export class ReportsService {
         );
       const r = await this.sectionReport(user, input.sectionId, input.subjectId);
       const subject = r.assignment.label.split(' · ').at(-1) ?? '';
+      // Chosen with the limit used in the message (a custom limit used to pick by the policy
+      // limit and then tell a student above it to "attend the next 0 classes").
       targets = r.rows
-        .filter((x) => x.below)
+        .filter((x) => x.total > 0 && x.present * 100 < limit * x.total)
         .map((x) => ({
           studentId: x.studentId,
           subject,

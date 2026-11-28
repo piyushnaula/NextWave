@@ -82,7 +82,7 @@ function ReportCard({ r }: { r: ModerationReport }) {
               <span style={{ overflowWrap: 'anywhere' }}>{r.body}</span>
             )}
             {r.media && !r.removed && (
-              <button type="button" className="file" style={{ marginTop: 8 }} onClick={() => void openAttachment(r.media!.id).catch((e: Error) => toast(e.message))}>
+              <button type="button" className="file" style={{ marginTop: 8 }} onClick={() => void openAttachment(r.media!.id).catch((e: Error) => toast(e.message, 'bad'))}>
                 <span className="badge b-ink">{r.media.kind}</span>
                 {r.media.fileName}
               </button>

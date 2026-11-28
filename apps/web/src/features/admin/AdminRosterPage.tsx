@@ -107,7 +107,7 @@ export function AdminRosterPage() {
         highlight="import"
         subtitle="Upload a CSV. Every row is checked before anyone is added, moved or given a role."
         actions={
-          <button type="button" className="btn btn-g" onClick={() => void downloadFile('/admin/roster/template.csv', 'nextwave-roster-template.csv')}>
+          <button type="button" className="btn btn-g" onClick={() => void downloadFile('/admin/roster/template.csv', 'nextwave-roster-template.csv').catch((e: Error) => toast(e.message, 'bad'))}>
             Download template
           </button>
         }
@@ -120,7 +120,7 @@ export function AdminRosterPage() {
               email, name, enrollment_id, role, course, year, section, subject
             </p>
             <p className="muted" style={{ marginTop: 4, fontSize: 'var(--fs-xs)' }}>
-              role = student / faculty / head. Teachers need subject. Only @gehu.ac.in emails are accepted.
+              role = student / faculty / head. Teachers need subject. Only @gehu.ac.in emails are accepted. Staff rows set classes only: create the staff account under Users › Add staff.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -199,7 +199,7 @@ export function AdminRosterPage() {
                 <Link to="/admin/org" className="btn btn-p">
                   See sections
                 </Link>
-                <button type="button" className="btn btn-g" onClick={() => void downloadFile(`/admin/roster/imports/${current.id}/skipped.csv`, 'skipped-rows.csv')}>
+                <button type="button" className="btn btn-g" onClick={() => void downloadFile(`/admin/roster/imports/${current.id}/skipped.csv`, 'skipped-rows.csv').catch((e: Error) => toast(e.message, 'bad'))}>
                   Download skipped rows
                 </button>
               </div>

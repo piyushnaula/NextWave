@@ -26,12 +26,23 @@ import { TakeAttendanceDialog } from './TakeAttendanceDialog';
 import { HostCanvas, StudentCanvas } from '../canvas/CanvasViews';
 import { chatEngine } from '../chat/chatEngine';
 import { CANVAS_MODE_LABEL, fetchJoinToken, hhmm, usePeople } from './meetingsApi';
+import { disconnectMessage, isExpectedDisconnect } from './mediaErrors';
 import { ParticipantView, useLiveRoom } from './useLiveRoom';
 import { Ctl, RoomIcon } from './RoomIcons';
 import { SheetButton, SheetClose, useRoomSheet } from './roomSheet';
 import { PHONE_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 
-type Hands = Map<string, string>; // userId → name
+type Hands = Map<string, string>; // userId → name ('' until the name is known)
+
+/** meeting:join retries: 1 s, 2 s, 4 s … capped; the person is told after a few failures. */
+const JOIN_RETRY_MS = 1000;
+const JOIN_RETRY_MAX_MS = 15_000;
+const JOIN_TRIES_BEFORE_ERROR = 3;
+const JOIN_MAX_TRIES = 8;
+/** Host off the board and back on within this long = switching host views, not a new invite. */
+const HOST_VIEW_SWITCH_MS = 3000;
+/** LiveKit is reconnecting by itself: the meeting socket (chat, hands) stays joined meanwhile. */
+const inRoom = (status: string) => status === 'connected' || status === 'reconnecting';
 /** Which screen of the room is showing; the LiveKit connection stays up across all three. */
 export type RoomView = 'room' | 'canvas' | 'activity' | 'attendance';
 
@@ -434,7 +445,18 @@ function PeoplePanel({
       });
   const roster = rows.filter((r) => r.inRoster);
   const guests = rows.filter((r) => !r.inRoster);
-  const handList = [...hands.entries()];
+  // After a (re)join the socket knows who has a hand up but not their names: take them from the
+  // roster query or from the call itself.
+  const handList = [...hands.entries()].map(
+    ([id, name]) =>
+      [
+        id,
+        name ||
+          people.data?.find((p) => p.userId === id)?.name ||
+          liveById.get(id)?.name ||
+          'Someone',
+      ] as const,
+  );
   const metaOf = (p: MeetingPerson) => {
     const lp = liveById.get(p.userId);
     const parts = [
@@ -590,12 +612,26 @@ function useMeetingSocket(
   // The host is on the shared canvas: students in the video view are asked to open it
   // (null = no prompt; the string is the host's name, '' when only "on/off" is known).
   const [canvasInvite, setCanvasInvite] = useState<string | null>(null);
+  // The join kept failing: chat, hands and "class ended" are not arriving. Shown to the person.
+  const [joinFailed, setJoinFailed] = useState(false);
+  const retryJoin = useRef<() => void>(() => undefined);
+  // The "open the canvas" prompt: whether this person closed it, and when the host last left the
+  // board (see onHostCanvas).
+  const invite = useRef({ dismissed: false, closedAt: 0 });
   const qc = useQueryClient();
-  const dismissCanvasInvite = useCallback(() => setCanvasInvite(null), []);
+  const { toast } = useOverlay();
+  const dismissCanvasInvite = useCallback(() => {
+    invite.current.dismissed = true;
+    setCanvasInvite(null);
+  }, []);
   useEffect(() => {
     if (!enabled) return;
     const s = getSocket();
-    const join = () =>
+    let alive = true;
+    let tries = 0;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const join = () => {
+      clearTimeout(retry);
       void emitAck<{
         chatId: string | null;
         hands: string[];
@@ -604,16 +640,44 @@ function useMeetingSocket(
         hostOnCanvas?: boolean;
       }>(Ev.meetingJoin, { meetingId })
         .then((st) => {
+          if (!alive) return;
+          tries = 0;
+          setJoinFailed(false);
           setChatId(st.chatId);
           // Joined (or reconnected) while the host is already on the board.
-          setCanvasInvite((cur) => (st.hostOnCanvas ? (cur ?? '') : null));
+          // A re-join after a network blip does not ask again someone who already said no.
+          setCanvasInvite((cur) =>
+            st.hostOnCanvas ? (cur ?? (invite.current.dismissed ? null : '')) : null,
+          );
           // A check that started while we were away (reload, reconnect) still waits for us.
           if (st.presence && !st.presence.answered) setPresence(st.presence);
           setMicLocked(st.micLocked);
-          setHands((prev) => new Map(st.hands.map((id) => [id, prev.get(id) ?? 'Someone'])));
+          // The ack has ids only; '' = name not known yet, the people panel looks it up.
+          setHands((prev) => new Map(st.hands.map((id) => [id, prev.get(id) ?? ''])));
           void qc.invalidateQueries({ queryKey: ['meeting-people', meetingId] });
         })
-        .catch(() => undefined);
+        .catch(() => {
+          // One lost ack used to leave the room without chat, hands or the "ended" event for
+          // good. While the socket is down the 'connect' handler joins again by itself.
+          if (!alive || !s.connected) return;
+          tries++;
+          if (tries === JOIN_TRIES_BEFORE_ERROR) {
+            setJoinFailed(true);
+            toast('Chat and raised hands are not connecting. Still trying…', 'bad');
+          }
+          if (tries < JOIN_MAX_TRIES)
+            retry = setTimeout(join, Math.min(JOIN_RETRY_MS * 2 ** (tries - 1), JOIN_RETRY_MAX_MS));
+        });
+    };
+    retryJoin.current = () => {
+      tries = 0;
+      setJoinFailed(false);
+      join();
+    };
+    const onConnect = () => {
+      tries = 0;
+      join();
+    };
     const onHand = (p: { meetingId: string; userId: string; name: string; up: boolean }) => {
       if (p.meetingId !== meetingId) return;
       setHands((prev) => {
@@ -633,10 +697,21 @@ function useMeetingSocket(
     const onMode = (p: { meetingId: string; mode: CanvasMode }) =>
       p.meetingId === meetingId && setCanvasMode(p.mode);
     const onPrompt = (p: PresencePrompt) => p.meetingId === meetingId && setPresence(p);
-    const onHostCanvas = (p: CanvasHostOpen) =>
-      p.meetingId === meetingId && setCanvasInvite(p.open ? (p.hostName ?? '') : null);
+    const onHostCanvas = (p: CanvasHostOpen) => {
+      if (p.meetingId !== meetingId) return;
+      const inv = invite.current;
+      if (!p.open) {
+        inv.closedAt = Date.now();
+        return setCanvasInvite(null);
+      }
+      // The host moving between the canvas and its activity page leaves and re-joins the board
+      // within a moment. That is not a new invitation: do not ask again someone who said no.
+      if (inv.dismissed && Date.now() - inv.closedAt < HOST_VIEW_SWITCH_MS) return;
+      inv.dismissed = false;
+      setCanvasInvite(p.hostName ?? '');
+    };
     join();
-    s.on('connect', join);
+    s.on('connect', onConnect);
     s.on(Ev.canvasHostOpen, onHostCanvas);
     s.on(Ev.meetingPresenceCheck, onPrompt);
     s.on(Ev.canvasMode, onMode);
@@ -644,7 +719,10 @@ function useMeetingSocket(
     s.on(Ev.meetingState, onState);
     s.on(Ev.meetingEnded, onEnd);
     return () => {
-      s.off('connect', join);
+      alive = false;
+      clearTimeout(retry);
+      retryJoin.current = () => undefined;
+      s.off('connect', onConnect);
       s.off(Ev.canvasHostOpen, onHostCanvas);
       s.off(Ev.meetingPresenceCheck, onPrompt);
       s.off(Ev.canvasMode, onMode);
@@ -663,7 +741,25 @@ function useMeetingSocket(
     dismissPresence: () => setPresence(null),
     canvasInvite,
     dismissCanvasInvite,
+    joinFailed,
+    retryJoin: () => retryJoin.current(),
   };
+}
+
+/** The chat panel while the meeting socket has not joined yet (or cannot). */
+function ChatConnecting({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
+  if (!failed) return <Spinner />;
+  return (
+    <div role="alert" style={{ padding: 14, fontSize: 'var(--fs-sm)' }}>
+      <p className="muted">
+        Chat is not connecting. The call keeps running; raised hands and chat come back when this
+        works again.
+      </p>
+      <button type="button" className="btn btn-g btn-sm" style={{ marginTop: 10 }} onClick={onRetry}>
+        Try again
+      </button>
+    </div>
+  );
 }
 
 function RoomHeader({
@@ -755,7 +851,7 @@ function HostRoom({
   const engine = useEngine();
   const sock = useMeetingSocket(
     m.id,
-    room.status === 'connected',
+    inRoom(room.status),
     () => navigate('/faculty/meetings'),
     m.canvasMode,
   );
@@ -1016,7 +1112,7 @@ function HostRoom({
               ) : sock.chatId ? (
                 <MeetingChat chatId={sock.chatId} />
               ) : (
-                <Spinner />
+                <ChatConnecting failed={sock.joinFailed} onRetry={sock.retryJoin} />
               )}
             </aside>
           </div>
@@ -1133,8 +1229,6 @@ function HostRoom({
           go('attendance');
         }}
       />
-      {/* Stays mounted in every view: LiveKit's audio elements live here. */}
-      <div ref={room.audioBox} hidden />
     </>
   );
 }
@@ -1159,7 +1253,7 @@ function StudentRoom({
   const isPhone = useMediaQuery(PHONE_QUERY);
   const sheet = useRoomSheet(isPhone);
   const { open: chatOpen, setOpen: setChatOpen } = sheet;
-  const sock = useMeetingSocket(m.id, room.status === 'connected', onEnded, m.canvasMode);
+  const sock = useMeetingSocket(m.id, inRoom(room.status), onEnded, m.canvasMode);
   const [joinedAt] = useState(() => new Date().toISOString());
   const self = room.participants.find((p) => p.isLocal);
   const sharer = room.participants.find((p) => p.screen);
@@ -1333,7 +1427,11 @@ function StudentRoom({
                     <SheetClose btnRef={sheet.firstRef} onClose={sheet.close} />
                   </div>
                 )}
-                {sock.chatId ? <MeetingChat chatId={sock.chatId} /> : <Spinner />}
+                {sock.chatId ? (
+                  <MeetingChat chatId={sock.chatId} />
+                ) : (
+                  <ChatConnecting failed={sock.joinFailed} onRetry={sock.retryJoin} />
+                )}
               </aside>
             )}
           </div>
@@ -1424,8 +1522,6 @@ function StudentRoom({
       {view !== 'room' && !room.canPlayAudio && (
         <AudioPrompt onClick={() => void room.startAudio()} />
       )}
-      {/* Stays mounted in every view: LiveKit's audio elements live here. */}
-      <div ref={room.audioBox} hidden />
     </>
   );
 }
@@ -1495,8 +1591,13 @@ export function MeetingRoomPage() {
       clearInterval(t);
     };
   }, [waiting, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Bumped by "Rejoin" only when the server hands back the very same token (see rejoin below).
+  const [attempt, setAttempt] = useState(0);
+  const [rejoining, setRejoining] = useState(false);
   const conn =
-    token.data && !ended && wantCall ? { url: token.data.url, token: token.data.token } : null;
+    token.data && !ended && wantCall
+      ? { url: token.data.url, token: token.data.token, attempt }
+      : null;
   const room = useLiveRoom(conn);
   if (room.status === 'connected') inCall.current = true;
   const camerasOff = token.data?.meeting.camerasOffAtJoin;
@@ -1525,6 +1626,23 @@ export function MeetingRoomPage() {
     )
       setEnded(/REMOVED/i.test(room.reason) ? 'removed' : 'ended');
   }, [room.status, room.reason]);
+
+  // The call dropped for another reason (reconnecting gave up, a second tab took over, the video
+  // server restarted). The old token may have expired, so Rejoin asks for a fresh one; a new
+  // token makes useLiveRoom open a new connection. The server answers "ended" / "removed" here
+  // when that is what really happened, and the notices below show it.
+  const dropped = room.status === 'disconnected' && !isExpectedDisconnect(room.reason);
+  const rejoin = async () => {
+    setRejoining(true);
+    started.current = false; // mic / camera start again as on the first join
+    const before = token.data?.token;
+    try {
+      const r = await token.refetch();
+      if (r.data && r.data.token === before) setAttempt((n) => n + 1);
+    } finally {
+      setRejoining(false);
+    }
+  };
 
   const back = me.role === 'STUDENT' ? '/meetings' : '/faculty/meetings';
   if (!view) return <Navigate to={`/meetings/${id}/room`} replace />;
@@ -1597,6 +1715,29 @@ export function MeetingRoomPage() {
         }
       >
         {room.error}
+      </Notice>
+    );
+  if (dropped)
+    return (
+      <Notice
+        title="You were disconnected."
+        action={
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-p"
+              disabled={rejoining}
+              onClick={() => void rejoin()}
+            >
+              {rejoining ? 'Rejoining…' : 'Rejoin'}
+            </button>
+            <Link to={back} className="btn">
+              Leave
+            </Link>
+          </div>
+        }
+      >
+        {disconnectMessage(room.reason)}
       </Notice>
     );
   if (room.status === 'connecting' || room.status === 'idle')

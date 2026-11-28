@@ -60,7 +60,7 @@ server {
   }
 
   # LiveKit calls the webhook from inside the network; nobody outside needs it.
-  location = /api/v1/webhooks/livekit {
+  location ~* ^/api/v1/webhooks(/|$) {
     return 404;
   }
 

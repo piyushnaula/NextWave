@@ -5,6 +5,7 @@ import {
   assignTeacherSchema,
   auditQuerySchema,
   blockUserSchema,
+  createStaffSchema,
   createUnitSchema,
   ErrorCode,
   featureFlagsUpdateSchema,
@@ -26,6 +27,7 @@ import { ZodPipe } from '../../common/pipes/zod.pipe';
 import { OrgAdminService } from './org-admin.service';
 import { PlatformAdminService } from './platform-admin.service';
 import { RosterService } from './roster.service';
+import { StaffAccountsService } from './staff-accounts.service';
 import { TeachingAdminService } from './teaching-admin.service';
 import { UsersAdminService } from './users-admin.service';
 import { ExportLimitGuard } from '../../common/guards/export-limit.guard';
@@ -43,6 +45,7 @@ export class AdminController {
     private readonly users: UsersAdminService,
     private readonly platform: PlatformAdminService,
     private readonly teaching: TeachingAdminService,
+    private readonly staff: StaffAccountsService,
   ) {}
 
   @Get('stats')
@@ -149,6 +152,22 @@ export class AdminController {
   @Get('users')
   listUsers(@CurrentUser() u: AuthUser, @Query(new ZodPipe(usersQuerySchema)) q: z.infer<typeof usersQuerySchema>) {
     return this.users.list(u.orgId, q);
+  }
+  /**
+   * Staff accounts (faculty, head, admin) are created here, never by sign-up. The response carries
+   * the temporary password once; `no-store` keeps it out of any cache.
+   */
+  @Post('staff')
+  @HttpCode(201)
+  @Header('Cache-Control', 'no-store')
+  createStaff(@CurrentUser() u: AuthUser, @Body(new ZodPipe(createStaffSchema)) body: z.infer<typeof createStaffSchema>) {
+    return this.staff.create(u, body);
+  }
+  @Post('users/:id/temp-password')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  reissueTempPassword(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.staff.reissue(u, id);
   }
   @Get('users/:id')
   userDetail(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {

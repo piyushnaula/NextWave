@@ -52,6 +52,16 @@ export class MyAttendanceService {
     });
   }
 
+  /** How many of my records since `from` have each status (every record, not only the listed ones). */
+  async statusCounts(studentId: string, from: Date): Promise<Record<string, number>> {
+    const by = await this.prisma.attendanceRecord.groupBy({
+      by: ['status'],
+      where: { studentId, isGuest: false, status: { not: 'NOT_MARKED' }, session: { opensAt: { gte: from } } },
+      _count: { _all: true },
+    });
+    return Object.fromEntries(by.map((x) => [x.status, x._count._all]));
+  }
+
   /** Per-subject summaries (with the teacher of my section) for `from`…now. */
   async subjects(user: AuthUser, from: Date, to: Date = FAR_FUTURE): Promise<SubjectSummary[]> {
     const limit = (await this.policies.get(user.orgId)).attendance.lowWarningPct;
@@ -127,12 +137,15 @@ export class MyAttendanceService {
   async me(user: AuthUser): Promise<MyAttendance> {
     const limit = (await this.policies.get(user.orgId)).attendance.lowWarningPct;
     const from = periodStart('semester', new Date());
-    const [rows, subjects, appeals] = await Promise.all([
+    const [rows, subjects, appeals, counts] = await Promise.all([
       this.rows(user.id, from),
       this.subjects(user, from),
       this.appeals.mine(user),
+      this.statusCounts(user.id, from),
     ]);
-    const count = (st: string) => rows.filter((r) => r.status === st).length;
+    // `rows` is capped for display; the percentage must count every class or it drifts away from
+    // the per-subject table once a student passes the cap late in the semester.
+    const count = (st: string) => counts[st] ?? 0;
     const present = count('PRESENT');
     const review = count('REVIEW');
     const absent = count('ABSENT');

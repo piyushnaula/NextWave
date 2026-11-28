@@ -15,7 +15,12 @@ export const signupStartSchema = z.object({
   password,
 });
 export const resetStartSchema = z.object({ email, newPassword: password });
-export const otpVerifySchema = z.object({ email, code: otpCode });
+/**
+ * `flowId` is returned by signup/start and password-reset/start and must come back here. It ties
+ * the code to the browser that typed the password: without it, anyone could restart another
+ * person's sign-up with their own password and let the owner confirm it with the emailed code.
+ */
+export const otpVerifySchema = z.object({ email, code: otpCode, flowId: z.string().min(16).max(128) });
 export const otpResendSchema = z.object({ email, purpose: z.enum(['SIGNUP', 'RESET', 'CHANGE_PASSWORD']) });
 export const loginSchema = z.object({
   email,
@@ -24,6 +29,8 @@ export const loginSchema = z.object({
 });
 export const changePasswordStartSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: password });
 export const changePasswordVerifySchema = z.object({ code: otpCode });
+/** First sign-in of an admin-created staff account: temporary password → permanent password. */
+export const setInitialPasswordSchema = z.object({ currentPassword: z.string().min(1).max(128), newPassword: password });
 
 
 export type SignupStartInput = z.infer<typeof signupStartSchema>;

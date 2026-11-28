@@ -9,6 +9,7 @@ export function Dialog({
   children,
   width = 480,
   labelledBy,
+  dismissible = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -16,20 +17,28 @@ export function Dialog({
   children: ReactNode;
   width?: number;
   labelledBy?: string;
+  /**
+   * false = Escape and a click on the backdrop do nothing; the dialog closes only through its
+   * own buttons. For content that cannot be shown again (a one-time temporary password).
+   */
+  dismissible?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Latest onClose without making it an effect dependency. Callers often pass an inline
   // arrow; if the effect re-ran on every parent render (the meeting room ticks each second),
   // its cleanup/setup would move focus out of the dialog and close any open <select> menu.
   const onCloseRef = useRef(onClose);
+  // Same for `dismissible`: read at key press time, so toggling it never re-runs the effect.
+  const dismissibleRef = useRef(dismissible);
   useEffect(() => {
     onCloseRef.current = onClose;
+    dismissibleRef.current = dismissible;
   });
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     const t = setTimeout(() => ref.current?.querySelector<HTMLElement>('input,textarea,select,button,[href]')?.focus(), 0);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCloseRef.current();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && dismissibleRef.current && onCloseRef.current();
     document.addEventListener('keydown', onKey);
     return () => {
       clearTimeout(t);
@@ -40,7 +49,7 @@ export function Dialog({
   if (!open) return null;
   return createPortal(
     <div
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+      onMouseDown={(e) => e.target === e.currentTarget && dismissible && onClose()}
       style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(21,22,28,.55)', display: 'grid', placeItems: 'center', padding: 16 }}
     >
       <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={labelledBy} className="dlg modal" style={{ width: '100%', maxWidth: width, padding: 24, maxHeight: '90vh', overflow: 'auto' }}>

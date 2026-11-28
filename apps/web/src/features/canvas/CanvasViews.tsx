@@ -19,6 +19,8 @@ const CanvasBoard = lazy(() => import('./CanvasBoard'));
 const TOAST_MS = 4500;
 /** A refused try this recent makes "Stop X from drawing" point at that person. */
 const RECENT_TRY_MS = 60_000;
+/** "Who made this?" looks a drawing up once the selection has been still this long. */
+const SELECT_SETTLE_MS = 300;
 
 const MODES: [CanvasMode, string][] = [
   ['HOST_ONLY', 'Host only'],
@@ -267,6 +269,16 @@ function Toast({ label, text }: { label: string; text: string }) {
   );
 }
 
+/** `value`, once it has stopped changing for `ms`. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
 function useToast() {
   const [toast, setToast] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -437,14 +449,31 @@ export function HostCanvas({
     [info?.people, showToast],
   );
 
+  // Dragging the selected drawing bumps its version on every frame. Keyed by version, that was
+  // one request per frame; now the lookup waits until the selection has been still for a moment,
+  // is keyed by the element only, and an overtaken request is aborted.
+  const selId = useSettled(sel?.id ?? null, SELECT_SETTLE_MS);
+  const selVersion = useSettled(sel?.version ?? null, SELECT_SETTLE_MS);
   const elInfo = useQuery({
-    queryKey: ['canvas-el', m.id, sel?.id, sel?.version],
-    queryFn: () =>
-      api<CanvasElementInfo>(`/meetings/${m.id}/canvas/elements/${encodeURIComponent(sel!.id)}`),
-    enabled: !!sel,
+    queryKey: ['canvas-el', m.id, selId],
+    queryFn: ({ signal }) =>
+      api<CanvasElementInfo>(`/meetings/${m.id}/canvas/elements/${encodeURIComponent(selId!)}`, {
+        signal,
+      }),
+    enabled: !!selId,
     retry: false,
     staleTime: 2000,
   });
+  // The same drawing was edited and has come to rest: refresh its "last change" once.
+  const looked = useRef<{ id: string | null; version: number | null }>({ id: null, version: null });
+  const refetchEl = elInfo.refetch;
+  useEffect(() => {
+    const prev = looked.current;
+    looked.current = { id: selId, version: selVersion };
+    if (selId && prev.id === selId && prev.version !== selVersion) void refetchEl();
+  }, [selId, selVersion, refetchEl]);
+  // Selection changed a moment ago: the panel still holds the previous drawing's answer.
+  const elSettling = !!sel && sel.id !== selId;
 
   const run = async (ev: string, body: object, what: string) => {
     setBusy(true);
@@ -654,7 +683,7 @@ export function HostCanvas({
               <p className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
                 Select one drawing on the board to see its owner and history.
               </p>
-            ) : elInfo.isLoading ? (
+            ) : elInfo.isLoading || elSettling ? (
               <p className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
                 Looking it up…
               </p>
@@ -1017,6 +1046,31 @@ export function StudentCanvas({ m, onVideo }: { m: MeetingSummary; onVideo: () =
             <div className="disp" style={{ fontSize: '1.875rem', fontStyle: 'italic' }}>
               The host cleared the board
             </div>
+          </div>
+        )}
+        {info?.status === 'offline' && !error && (
+          // Drawing keeps working offline; the board sends it when the connection is back.
+          <div
+            role="status"
+            className="mono"
+            style={{
+              position: 'absolute',
+              left: '50%',
+              top: 12,
+              transform: 'translateX(-50%)',
+              zIndex: 5,
+              border: '2px solid var(--ink)',
+              borderRadius: 10,
+              background: '#fff5dc',
+              color: 'var(--warn)',
+              padding: '4px 10px',
+              fontSize: 'var(--fs-xs)',
+              fontWeight: 700,
+              maxWidth: '92%',
+              textAlign: 'center',
+            }}
+          >
+            Offline — changes not saved yet
           </div>
         )}
         {toast && <Toast label="undone" text={toast} />}

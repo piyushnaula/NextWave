@@ -35,3 +35,23 @@ export function mediaErrorMessage(err: unknown, kind: MediaKind, secure = typeof
       : `The ${label} is busy: another app (Zoom, Teams, Camera) or browser tab is using it. Close that and try again.`;
   return `Could not use the ${label}${e.message ? `: ${e.message}` : '.'}`;
 }
+
+/**
+ * Reasons that are not "the connection dropped": the person left, was removed, or the class
+ * ended. Those have their own screens (or none); every other reason gets the Rejoin screen.
+ */
+export const isExpectedDisconnect = (reason: string | null) =>
+  !!reason && /CLIENT_INITIATED|REMOVED|DELETED|ROOM_CLOSED/i.test(reason);
+
+/** Why the video connection ended, in plain words (`reason` is a LiveKit DisconnectReason name). */
+export function disconnectMessage(reason: string | null): string {
+  const r = (reason ?? '').toUpperCase();
+  if (r.includes('DUPLICATE_IDENTITY'))
+    return 'You joined this class from another tab or device, so this one was disconnected.';
+  if (r.includes('SERVER_SHUTDOWN') || r.includes('MIGRATION'))
+    return 'The video server restarted. Rejoin to carry on.';
+  if (r.includes('JOIN_FAILURE') || r.includes('CONNECTION_TIMEOUT'))
+    return 'The video service did not answer in time. Check your internet connection and rejoin.';
+  // SIGNAL_CLOSE, STATE_MISMATCH, MEDIA_FAILURE, unknown: reconnecting was tried and gave up.
+  return 'The connection to the class was lost and could not be restored. Check your internet connection and rejoin.';
+}

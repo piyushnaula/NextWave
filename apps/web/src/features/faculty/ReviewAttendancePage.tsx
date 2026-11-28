@@ -17,8 +17,18 @@ const PAGE = 15;
 
 /** /faculty/review — the "Review" nav item opens the oldest session that still needs decisions. */
 export function ReviewQueueRedirect() {
-  const q = useQuery({ queryKey: ['att', 'next-review'], queryFn: () => api<{ sessionId: string | null }>('/attendance/review/next') });
-  if (q.isLoading) return <Spinner />;
+  // The answer changes with every finalize, so a cached one is never trusted: this asks again
+  // on each visit and waits for that answer. Navigating on cached data reopened the session
+  // that had just been finalized (review M30).
+  const q = useQuery({
+    queryKey: ['att', 'next-review'],
+    queryFn: () => api<{ sessionId: string | null }>('/attendance/review/next'),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: 'always',
+  });
+  if (q.isFetching || (!q.isFetchedAfterMount && !q.error)) return <Spinner />;
+  if (q.error) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
   if (q.data?.sessionId) return <Navigate to={`/faculty/attendance/${q.data.sessionId}/review`} replace />;
   return (
     <>
@@ -49,7 +59,10 @@ export function ReviewAttendancePage() {
   const [errs, setErrs] = useState<Record<string, boolean>>({});
   const [limit, setLimit] = useState(PAGE);
   const [find, setFind] = useState('');
-  const presets =settings.data?.facultyDefaults.notePresets ?? [...TEACHER_NOTE_PRESETS];
+  // Every edit needs a note picked from this list. A teacher can delete all presets in
+  // Settings, and an empty list would block every edit, so it falls back to the built-in ones.
+  const saved = settings.data?.facultyDefaults.notePresets;
+  const presets = saved?.length ? saved : [...TEACHER_NOTE_PRESETS];
 
   // Live updates while a meeting check is deciding / when another device edits.
   useEffect(() => {
@@ -67,21 +80,33 @@ export function ReviewAttendancePage() {
   }, [id, qc]);
 
   const setData = (v: SessionView) => qc.setQueryData(['att', 'session', id], v);
+  /**
+   * After any change here, everything else built from attendance is out of date: the sessions
+   * list, the "next to review" pointer, the summary page, the faculty home ("to review" count).
+   * This session's own query is skipped because the mutation just returned its fresh state.
+   */
+  const applied = (v: SessionView) => {
+    setData(v);
+    void qc.invalidateQueries({
+      queryKey: ['att'],
+      predicate: (query) => !(query.queryKey[1] === 'session' && query.queryKey[2] === id),
+    });
+    void qc.invalidateQueries({ queryKey: ['faculty-dashboard'] });
+    void qc.invalidateQueries({ queryKey: ['badges'] });
+  };
   const edit = useMutation({
     mutationFn: ({ studentId, status, note }: { studentId: string; status: Tab; note: string }) =>
       api<SessionView>(`/attendance/sessions/${id}/records/${studentId}`, { method: 'PATCH', body: { status, note } }),
     onSuccess: (v, vars) => {
-      setData(v);
+      applied(v);
       setNotes((n) => ({ ...n, [vars.studentId]: '' }));
-      void qc.invalidateQueries({ queryKey: ['badges'] });
     },
     onError: (e) => toast(e instanceof ApiError ? e.message : 'Could not save.', 'bad'),
   });
   const finalize = useMutation({
     mutationFn: () => api<SessionView>(`/attendance/sessions/${id}/finalize`, { method: 'POST' }),
     onSuccess: (v) => {
-      setData(v);
-      void qc.invalidateQueries({ queryKey: ['badges'] });
+      applied(v);
       navigate(`/faculty/attendance/${id}`);
     },
     onError: (e) => toast(e.message, 'bad'),
@@ -129,7 +154,7 @@ export function ReviewAttendancePage() {
           </p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" className="btn btn-g" onClick={() => void downloadFile(`/attendance/sessions/${v.id}/export.csv`, 'attendance.csv')}>
+          <button type="button" className="btn btn-g" onClick={() => void downloadFile(`/attendance/sessions/${v.id}/export.csv`, 'attendance.csv').catch((e: Error) => toast(e.message, 'bad'))}>
             Export CSV
           </button>
           <button
@@ -268,7 +293,7 @@ export function ReviewAttendancePage() {
           )}
         </section>
         <aside style={{ flex: '1 1 300px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <AddByHand sessionId={v.id} presets={presets} onDone={setData} />
+          <AddByHand sessionId={v.id} presets={presets} onDone={applied} />
           <section className="card" style={{ padding: 18 }}>
             <div className="label" style={{ marginBottom: 10 }}>
               Session numbers
@@ -325,7 +350,12 @@ function AddByHand({ sessionId, presets, onDone }: { sessionId: string; presets:
   const { toast } = useOverlay();
   const [q, setQ] = useState('');
   const [pick, setPick] = useState<{ id: string; name: string } | null>(null);
-  const [note, setNote] = useState(presets[1] ?? '');
+  // The presets arrive after the first render (settings load) and can change later, so the
+  // default is derived from the current list instead of being frozen in state: a choice the
+  // teacher made is kept while it is still in the list, otherwise the list's default applies.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const note = chosen != null && presets.includes(chosen) ? chosen : (presets[1] ?? presets[0] ?? '');
+  const setNote = setChosen;
   const results = useQuery({
     queryKey: ['att', 'roster-search', sessionId, q],
     queryFn: () => api<{ id: string; name: string; enrollmentId: string | null; status: string | null }[]>(`/attendance/sessions/${sessionId}/roster-search`, { query: { q } }),

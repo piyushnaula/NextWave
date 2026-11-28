@@ -52,6 +52,7 @@ export function AdminAuditPage() {
   const [dq, setDq] = useState('');
   const [action, setAction] = useState('all');
   const [range, setRange] = useState('7d');
+  const { toast } = useOverlay();
   useEffect(() => {
     const t = setTimeout(() => setDq(q), 300);
     return () => clearTimeout(t);
@@ -75,7 +76,7 @@ export function AdminAuditPage() {
         highlight="log"
         subtitle="Who changed what, when, and why. Nothing here can be edited."
         actions={
-          <button type="button" className="btn btn-g" onClick={() => void downloadFile('/admin/audit/export.csv', 'audit.csv', { q: dq, action, range })}>
+          <button type="button" className="btn btn-g" onClick={() => void downloadFile('/admin/audit/export.csv', 'audit.csv', { q: dq, action, range }).catch((e: Error) => toast(e.message, 'bad'))}>
             Export CSV
           </button>
         }

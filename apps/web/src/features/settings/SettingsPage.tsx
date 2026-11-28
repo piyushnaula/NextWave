@@ -6,6 +6,8 @@ import { useAuth, useMe } from '../../app/auth';
 import { useOverlay } from '../../components/overlay';
 import { Badge, ErrorBox, OtpInput, PageHeader, Spinner, timeAgo } from '../../components/ui';
 import { api, ApiError } from '../../lib/api';
+import { enablePush } from '../../lib/push';
+import { applySettingsPatch, revertSettingsPatch, type SettingsPatch } from './settingsPatch';
 
 /** GET /me/sessions: `device` is a "Chrome · Windows" style label built from the user agent. */
 interface SessionRow {
@@ -172,6 +174,27 @@ export function ChangePasswordCard() {
   );
 }
 
+/**
+ * "Sign out everywhere": revoke every session on the server, then sign this browser out.
+ * Neither failure is hidden. If the first call fails the other devices are still signed in, so
+ * the user stays here and is told; `logout()` throws when this browser could not be signed
+ * out, and then we must not show the sign-in page as if it had worked.
+ */
+export async function signOutEverywhere(logout: () => Promise<void>): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    await api('/auth/logout-all', { method: 'POST' });
+  } catch (e) {
+    const why = e instanceof Error && e.message ? ` (${e.message})` : '';
+    return { ok: false, message: `Could not sign out your other devices${why}. Nothing was changed — try again.` };
+  }
+  try {
+    await logout();
+  } catch (e) {
+    return { ok: false, message: e instanceof Error && e.message ? e.message : 'Could not sign out on this device. Try again.' };
+  }
+  return { ok: true };
+}
+
 function SessionsCard() {
   const { logout } = useAuth();
   const navigate = useNavigate();
@@ -226,9 +249,9 @@ function SessionsCard() {
             danger: true,
           });
           if (!ok) return;
-          await api('/auth/logout-all', { method: 'POST' }).catch(() => undefined);
-          await logout();
-          navigate('/login');
+          const done = await signOutEverywhere(logout);
+          if (done.ok) navigate('/login');
+          else toast(done.message, 'bad');
         }}
       >
         Sign out everywhere
@@ -237,24 +260,95 @@ function SessionsCard() {
   );
 }
 
+const SETTINGS_KEY = ['settings'] as const;
+const SETTINGS_SAVE = ['settings', 'save'] as const;
+
+/**
+ * The user's settings and a `save` that takes only the keys that changed, e.g.
+ * `save.mutate({ notifyPrefs: { chat: false } })` — the API merges partial objects.
+ *
+ * - The cache is updated at once (optimistic) and the failed keys are put back on error.
+ * - Saves run one after another (`scope`): the server reads, merges and writes without a lock,
+ *   so two overlapping requests could still lose one change.
+ * - The server's answer replaces the cache only when no other save is waiting; an earlier
+ *   answer does not know about a later toggle and would flip it back for a moment.
+ */
 export function useSettings() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['settings'], queryFn: () => api<SettingsResponse>('/me/settings') });
+  const { toast } = useOverlay();
+  const q = useQuery({ queryKey: SETTINGS_KEY, queryFn: () => api<SettingsResponse>('/me/settings') });
   const save = useMutation({
-    mutationFn: (patch: Partial<SettingsResponse>) => api<SettingsResponse>('/me/settings', { method: 'PUT', body: patch as Record<string, unknown> }),
-    onSuccess: (data) => qc.setQueryData(['settings'], data),
+    mutationKey: SETTINGS_SAVE,
+    scope: { id: 'settings-save' },
+    mutationFn: (patch: SettingsPatch) => api<SettingsResponse>('/me/settings', { method: 'PUT', body: patch as Record<string, unknown> }),
+    onMutate: async (patch) => {
+      // A refetch landing now would overwrite the optimistic value with the old one.
+      await qc.cancelQueries({ queryKey: SETTINGS_KEY });
+      const before = qc.getQueryData<SettingsResponse>(SETTINGS_KEY);
+      if (before) qc.setQueryData<SettingsResponse>(SETTINGS_KEY, applySettingsPatch(before, patch));
+      return { before };
+    },
+    // Reported here, not at each `mutate` call: per-call callbacks run only for the newest
+    // call, so the first of two quick toggles would fail without a word.
+    onError: (e, patch, ctx) => {
+      toast(e.message ? `Setting not saved: ${e.message}` : 'Setting not saved. Try again.', 'bad');
+      const before = ctx?.before;
+      if (before) qc.setQueryData<SettingsResponse>(SETTINGS_KEY, (cur) => (cur ? revertSettingsPatch(cur, before, patch) : before));
+    },
+    onSuccess: (data) => {
+      if (qc.isMutating({ mutationKey: SETTINGS_SAVE }) <= 1) qc.setQueryData(SETTINGS_KEY, data);
+    },
   });
   return { q, save };
 }
 
+const PUSH_RESULT: Record<Awaited<ReturnType<typeof enablePush>>, { text: string; tone: 'ok' | 'warn' | 'bad' }> = {
+  enabled: { text: 'Notifications are on for this device.', tone: 'ok' },
+  denied: { text: 'This browser is blocking notifications for NextWave. Allow them in the browser’s site settings, then try again.', tone: 'bad' },
+  unsupported: { text: 'This browser cannot show push notifications. Your in-app inbox still gets everything.', tone: 'warn' },
+  unavailable: { text: 'Push notifications are not set up on this server yet. Your in-app inbox still gets everything.', tone: 'warn' },
+};
+
+/**
+ * Turns on browser push for this device. Push used to be offered only during onboarding, so a
+ * new phone or a "not now" could never be changed later. The toggles above choose what is
+ * sent; this decides whether this browser receives it at all.
+ */
+export function EnablePushControl() {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ text: string; tone: 'ok' | 'warn' | 'bad' } | null>(null);
+  const enable = async () => {
+    setBusy(true);
+    setResult(null);
+    try {
+      setResult(PUSH_RESULT[await enablePush()]);
+    } catch (e) {
+      // enablePush throws on a network error or when the browser refuses to subscribe.
+      setResult({ text: `Could not turn on notifications${e instanceof Error && e.message ? `: ${e.message}` : '.'}`, tone: 'bad' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start', padding: '12px 0' }}>
+      <button type="button" className="btn btn-g btn-sm" disabled={busy} onClick={() => void enable()}>
+        {busy ? 'Turning on…' : 'Enable notifications on this device'}
+      </button>
+      <span role="status" aria-live="polite" style={{ fontSize: 'var(--fs-xs)', color: result?.tone === 'bad' ? 'var(--danger)' : result?.tone === 'ok' ? 'var(--ok)' : 'var(--muted)' }}>
+        {result?.text ?? 'Shows alerts from this browser even when NextWave is closed. Your browser will ask for permission.'}
+      </span>
+    </div>
+  );
+}
+
 function NotificationsCard() {
   const { q, save } = useSettings();
-  const { toast } = useOverlay();
   if (q.isLoading) return <section className="card" style={{ padding: 24 }}><Spinner /></section>;
   if (q.error || !q.data) return <section className="card" style={{ padding: 24 }}><ErrorBox error={q.error} onRetry={() => void q.refetch()} /></section>;
   const s = q.data;
-  const toggle = (key: keyof SettingsResponse['notifyPrefs'], value: boolean) =>
-    save.mutate({ notifyPrefs: { ...s.notifyPrefs, [key]: value } }, { onError: (e) => toast(e.message, 'bad') });
+  // Only the changed key is sent; the whole object would carry stale values of the other keys.
+  // (A failed save is reported and rolled back inside useSettings.)
+  const toggle = (key: keyof SettingsResponse['notifyPrefs'], value: boolean) => save.mutate({ notifyPrefs: { [key]: value } });
   const rows: [keyof SettingsResponse['notifyPrefs'], string, string][] = [
     ['attendanceOpen', 'Marked absent in a class', 'Attendance alerts'],
     ['announcements', 'New announcements', 'Announcement alerts'],
@@ -273,18 +367,21 @@ function NotificationsCard() {
           <input type="checkbox" checked={s.notifyPrefs[key]} aria-label={aria} onChange={(e) => toggle(key, e.target.checked)} style={{ width: 18, height: 18, accentColor: 'var(--ink)' }} />
         </label>
       ))}
+      <EnablePushControl />
+      {/* The time inputs are uncontrolled (saved on blur). `key` re-creates them when the saved
+          value changes, so a failed save visibly snaps back instead of showing an unsaved time. */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginTop: 12 }}>
         <label>
           <span className="label" style={{ display: 'block', marginBottom: 6 }}>
             Quiet from
           </span>
-          <input className="input" type="time" defaultValue={s.quietStart} onBlur={(e) => e.target.value && e.target.value !== s.quietStart && save.mutate({ quietStart: e.target.value })} />
+          <input key={s.quietStart} className="input" type="time" defaultValue={s.quietStart} onBlur={(e) => e.target.value && e.target.value !== s.quietStart && save.mutate({ quietStart: e.target.value })} />
         </label>
         <label>
           <span className="label" style={{ display: 'block', marginBottom: 6 }}>
             Quiet until
           </span>
-          <input className="input" type="time" defaultValue={s.quietEnd} onBlur={(e) => e.target.value && e.target.value !== s.quietEnd && save.mutate({ quietEnd: e.target.value })} />
+          <input key={s.quietEnd} className="input" type="time" defaultValue={s.quietEnd} onBlur={(e) => e.target.value && e.target.value !== s.quietEnd && save.mutate({ quietEnd: e.target.value })} />
         </label>
       </div>
       <p className="muted" style={{ fontSize: 'var(--fs-xs)', marginTop: 8 }}>

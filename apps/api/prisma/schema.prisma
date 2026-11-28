@@ -259,6 +259,9 @@ model User {
   approvedById      String?    @map("approved_by") @db.Uuid
   lastLoginAt       DateTime?  @map("last_login_at") @db.Timestamptz(6)
   passwordChangedAt DateTime?  @map("password_changed_at") @db.Timestamptz(6)
+  /// true while the password is an admin-issued temporary one (staff accounts, design 09)
+  mustChangePassword     Boolean   @default(false) @map("must_change_password")
+  tempPasswordExpiresAt  DateTime? @map("temp_password_expires_at") @db.Timestamptz(6)
   createdAt         DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -790,6 +793,8 @@ model AttendanceSession {
   mode         AttendanceMode
   /// one attendance session per meeting (NULL for roll call / CSV import)
   meetingId    String?        @unique @map("meeting_id") @db.Uuid
+  /// client-made id of the save request; makes "save" idempotent per teacher
+  requestId    String?        @map("request_id") @db.Uuid
   /// when the class took place (roll call / import: chosen by the teacher)
   opensAt      DateTime       @map("opens_at") @db.Timestamptz(6)
   closesAt     DateTime       @map("closes_at") @db.Timestamptz(6)
@@ -813,6 +818,7 @@ model AttendanceSession {
   checks  PresenceCheck[]
 
   @@index([sectionId, opensAt])
+  @@unique([teacherId, requestId])
   @@index([teacherId, opensAt])
   @@index([status, closesAt])
   @@map("attendance_sessions")

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useOverlay } from '../../components/overlay';
 import { EmptyState, ErrorBox, fmtDate, fmtTime, PageHeader, Spinner, TabPills } from '../../components/ui';
 import { api } from '../../lib/api';
-import { courseOptions, nf, sectionOptions, useTree } from './adminApi';
+import { nf, sectionOptions, useTree } from './adminApi';
 import { UsersTab } from './UsersTab';
 import { stackTable } from '../../lib/stackTable';
 
@@ -108,7 +108,7 @@ function PendingTab() {
             No one waiting
           </div>
           <p className="muted" style={{ marginTop: 4 }}>
-            New sign-ups not in the roster show here.
+            Student sign-ups not in the roster show here. Staff are added under Users &amp; roles › Add staff.
           </p>
         </div>
       ) : (
@@ -126,31 +126,24 @@ function PendingItem({ p, onDone }: { p: PendingRow; onDone: () => void }) {
   const tree = useTree();
   const { toast, confirm } = useOverlay();
   const sections = sectionOptions(tree.data);
-  const courses = courseOptions(tree.data);
-  const [role, setRole] = useState<'STUDENT' | 'FACULTY' | 'HEAD' | 'ADMIN'>(p.staffPattern ? 'FACULTY' : 'STUDENT');
   const [place, setPlace] = useState('');
-  const navigate = useNavigate();
+  // Approvals only ever make students (design 09); staff accounts are created by the admin.
   const decide = useMutation({
-    // `setTeaching` is ours (where to go next), not part of the request.
-    mutationFn: ({ setTeaching: _next, ...body }: Record<string, unknown>) => api(`/admin/approvals/${p.id}`, { body }),
+    mutationFn: (body: Record<string, unknown>) => api(`/admin/approvals/${p.id}`, { body }),
     onSuccess: (_d, vars) => {
-      toast(vars.decision === 'APPROVE' ? `${p.name} approved.` : `${p.name} rejected.`);
+      toast(vars.decision === 'APPROVE' ? `${p.name} approved as a student.` : `${p.name} rejected.`);
       onDone();
-      // Teachers: straight on to branches, can-teach subjects and classes.
-      if (vars.setTeaching) navigate(`/admin/users/${p.id}#teaching`);
     },
     onError: (e) => toast(e.message, 'bad'),
   });
-  const teaches = role === 'FACULTY' || role === 'HEAD';
   const note = [
     p.requestedAt ? `signed up ${fmtDate(p.requestedAt)} ${fmtTime(p.requestedAt)}` : null,
     'email verified by OTP',
-    p.staffPattern ? 'no enrollment ID (staff pattern)' : p.emailEnrollmentId ? `ID ${p.emailEnrollmentId}` : null,
+    p.staffPattern ? 'no enrollment ID (staff-style email)' : p.emailEnrollmentId ? `ID ${p.emailEnrollmentId}` : null,
     p.hint,
   ]
     .filter(Boolean)
     .join(' · ');
-  const placeOptions = role === 'STUDENT' ? sections : role === 'HEAD' ? courses : [];
 
   return (
     <li className="row pop" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', padding: '14px 20px' }}>
@@ -162,43 +155,22 @@ function PendingItem({ p, onDone }: { p: PendingRow; onDone: () => void }) {
         <div className="muted" style={{ fontSize: 'var(--fs-xs)' }}>
           {note}
         </div>
+        {p.staffPattern && (
+          <div style={{ fontSize: 'var(--fs-xs)', fontWeight: 600, color: 'var(--warn)', marginTop: 2 }}>
+            Faculty or staff? Reject this and use Users &amp; roles › Add staff. Approving makes a student account.
+          </div>
+        )}
       </div>
-      <select className="sel" aria-label="Role" value={role} onChange={(e) => (setRole(e.target.value as typeof role), setPlace(''))}>
-        <option value="STUDENT">Student</option>
-        <option value="FACULTY">Faculty</option>
-        <option value="HEAD">Head</option>
-        <option value="ADMIN">Admin</option>
+      <span className="chip">Student</span>
+      <select className="sel" aria-label="Section" value={place} onChange={(e) => setPlace(e.target.value)}>
+        <option value="">Choose section…</option>
+        {sections.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
       </select>
-      {placeOptions.length > 0 && (
-        <select className="sel" aria-label={role === 'HEAD' ? 'Course' : 'Section'} value={place} onChange={(e) => setPlace(e.target.value)}>
-          <option value="">{role === 'STUDENT' ? 'Choose section…' : 'Choose course…'}</option>
-          {placeOptions.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      )}
-      {teaches && (
-        <button
-          type="button"
-          className="btn btn-p btn-sm"
-          disabled={decide.isPending || (role === 'HEAD' && !place)}
-          onClick={() => decide.mutate({ decision: 'APPROVE', role, ...(role === 'HEAD' ? { courseId: place } : {}), setTeaching: true })}
-        >
-          Approve &amp; set teaching
-        </button>
-      )}
-      <button
-        type="button"
-        className="btn btn-m btn-sm"
-        disabled={decide.isPending || (role === 'STUDENT' && !place) || (role === 'HEAD' && !place)}
-        onClick={async () => {
-          if (role === 'ADMIN' && !(await confirm({ title: `Make ${p.name} an admin?`, body: 'Admins can change every user, the roster and the policies.', confirmLabel: 'Approve as admin', danger: true })))
-            return;
-          decide.mutate({ decision: 'APPROVE', role, ...(role === 'STUDENT' ? { sectionId: place } : role === 'HEAD' ? { courseId: place } : {}) });
-        }}
-      >
+      <button type="button" className="btn btn-m btn-sm" disabled={decide.isPending || !place} onClick={() => decide.mutate({ decision: 'APPROVE', role: 'STUDENT', sectionId: place })}>
         Approve
       </button>
       <button
@@ -206,7 +178,7 @@ function PendingItem({ p, onDone }: { p: PendingRow; onDone: () => void }) {
         className="btn btn-g btn-sm"
         disabled={decide.isPending}
         onClick={async () => {
-          if (await confirm({ title: `Reject ${p.name}?`, body: 'Their sign-up is removed. They can sign up again after the roster is fixed.', confirmLabel: 'Reject', danger: true }))
+          if (await confirm({ title: `Reject ${p.name}?`, body: 'Their sign-up is removed. A student can sign up again after the roster is fixed; staff get their account from Users & roles › Add staff.', confirmLabel: 'Reject', danger: true }))
             decide.mutate({ decision: 'REJECT' });
         }}
       >

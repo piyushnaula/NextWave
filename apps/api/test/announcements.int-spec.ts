@@ -373,6 +373,30 @@ describe('attachments (media upload flow)', () => {
     expect((await http().get(`/api/v1/media/${up.mediaId}/url`).set(auth(outsider))).status).toBe(404);
   });
 
+  it('review H3/H4: the served type is the verified one, and a late overwrite of the upload link reaches nobody', async () => {
+    const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('<script>alert(1)</script>')]);
+    const u = await http().post('/api/v1/media/upload-url').set(auth(teacher)).send({ fileName: 'pic.png', mimeType: 'image/png', size: PNG.length, purpose: 'ANNOUNCEMENT' }).expect(201);
+    // The uploader lies about the type on the PUT (the presigned link cannot stop that).
+    expect((await fetch(u.body.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'text/html' }, body: PNG })).ok).toBe(true);
+    const done = await http().post(`/api/v1/media/${u.body.mediaId}/complete`).set(auth(teacher));
+    expect(done.status).toBe(422); // stored as text/html, declared image/png
+    expect((await prisma.media.findUniqueOrThrow({ where: { id: u.body.mediaId } })).status).toBe('BLOCKED');
+
+    // An honest upload: verified, moved, and served with the verified type whatever happens later.
+    const ok = await http().post('/api/v1/media/upload-url').set(auth(teacher)).send({ fileName: 'notes.pdf', mimeType: 'application/pdf', size: PDF.length, purpose: 'ANNOUNCEMENT' }).expect(201);
+    await fetch(ok.body.uploadUrl, { method: 'PUT', headers: ok.body.headers, body: PDF });
+    await http().post(`/api/v1/media/${ok.body.mediaId}/complete`).set(auth(teacher)).expect(200);
+    const row = await prisma.media.findUniqueOrThrow({ where: { id: ok.body.mediaId } });
+    expect(row.storageKey.startsWith('media/ready/')).toBe(true);
+    // The upload link is still alive for a few minutes: overwrite it with something else.
+    await fetch(ok.body.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'text/html' }, body: Buffer.from('<html>swapped</html>') });
+    const link = await http().get(`/api/v1/media/${ok.body.mediaId}/url`).set(auth(teacher)).expect(200);
+    const file = await fetch(link.body.url);
+    expect(file.headers.get('content-type')).toBe('application/pdf');
+    expect(file.headers.get('content-disposition')).toMatch(/^attachment/);
+    expect(Buffer.from(await file.arrayBuffer()).equals(PDF)).toBe(true);
+  });
+
   it('cannot attach someone else’s upload', async () => {
     const other = await createUser(prisma, org.org.id, { email: 'arjun.rawat@gehu.ac.in', role: 'FACULTY' });
     const o = { token: (await login(app, other.email)).token };

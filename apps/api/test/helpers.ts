@@ -77,3 +77,24 @@ export async function login(app: INestApplication, email: string, password = PAS
   if (res.status !== 200) throw new Error(`login failed ${res.status} ${JSON.stringify(res.body)}`);
   return { token: res.body.accessToken as string, cookie: res.headers['set-cookie'] as unknown as string[], body: res.body };
 }
+
+/**
+ * email → flow id of the latest sign-up / reset started through the app. Tests read the emailed
+ * code from the mail outbox; this is the same idea for the flow id the browser would keep.
+ */
+export function trackFlows(app: INestApplication): Map<string, string> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { AuthService } = require('../src/modules/auth/auth.service') as typeof import('../src/modules/auth/auth.service');
+  const auth = app.get(AuthService);
+  const flows = new Map<string, string>();
+  for (const method of ['signupStart', 'resetStart'] as const) {
+    const original = auth[method].bind(auth) as (input: { email: string }, ip: string) => Promise<{ flowId: string }>;
+    (auth as unknown as Record<string, unknown>)[method] = async (input: { email: string }, ip: string) => {
+      const out = await original(input, ip);
+      flows.set(input.email, out.flowId);
+      return out;
+    };
+  }
+  return flows;
+}
+

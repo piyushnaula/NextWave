@@ -89,6 +89,7 @@ export class AttendanceController {
     return this.attendance.nextToReview(u);
   }
 
+  @UseGuards(ExportLimitGuard)
   @Post('sessions/export')
   async bulkExport(@CurrentUser() u: AuthUser, @Body(new ZodPipe(bulkExportSchema)) body: z.infer<typeof bulkExportSchema>, @Res() res: Response) {
     sendCsv(res, await this.attendance.exportCsv(u, body.sessionIds));
@@ -148,8 +149,8 @@ export class AdminAttendanceController {
   constructor(private readonly attendance: AttendanceService) {}
 
   @Get('final-sessions')
-  finals() {
-    return this.attendance.finalSessionsForAdmin();
+  finals(@CurrentUser() u: AuthUser) {
+    return this.attendance.finalSessionsForAdmin(u.orgId);
   }
 
   @Post('sessions/:id/unlock')

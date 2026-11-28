@@ -1,4 +1,4 @@
-import type { ApiErrorBody } from '@nextwave/shared';
+import type { ApiErrorBody, MeResponse } from '@nextwave/shared';
 
 /**
  * Typed fetch wrapper.
@@ -20,7 +20,7 @@ export class ApiError extends Error {
 }
 
 let accessToken: string | null = null;
-let refreshing: Promise<boolean> | null = null;
+let refreshing: Promise<RefreshResult> | null = null;
 const listeners = new Set<(token: string | null) => void>();
 
 export const tokenStore = {
@@ -35,30 +35,60 @@ export const tokenStore = {
   },
 };
 
-/** Called when refresh fails (session over) so the app can route to /login. */
+/** Called when the server says the session is over (401 from refresh) so the app can route to /login. */
 let onSessionExpired: () => void = () => undefined;
 export function setSessionExpiredHandler(fn: () => void) {
   onSessionExpired = fn;
 }
 
-export async function refreshAccessToken(): Promise<boolean> {
-  refreshing ??= (async () => {
+/** Called with the user that /auth/refresh returns, so a role or section change shows without a reload. */
+let onSessionUser: (user: MeResponse) => void = () => undefined;
+export function setSessionUserHandler(fn: (user: MeResponse) => void) {
+  onSessionUser = fn;
+}
+
+const NETWORK_MESSAGE = 'No connection. Check your internet and try again.';
+
+/**
+ * `expired` is true only for a 401: the server looked at the cookie and refused it. A network
+ * error, 429 or 5xx (a deploy, a proxy hiccup, being offline) says nothing about the session, so
+ * the token is kept and the caller gets an ordinary error it can retry.
+ */
+export type RefreshResult = { ok: true; user: MeResponse | null } | { ok: false; expired: boolean; error: ApiError };
+
+export function refreshSession(): Promise<RefreshResult> {
+  refreshing ??= (async (): Promise<RefreshResult> => {
     try {
       const res = await fetch(`${BASE}/auth/refresh`, { method: 'POST', credentials: 'include' });
-      if (!res.ok) {
+      if (res.status === 401) {
         tokenStore.set(null);
-        return false;
+        return { ok: false, expired: true, error: new ApiError(401, 'UNAUTHENTICATED', 'Please sign in again.') };
       }
-      const body = (await res.json()) as { accessToken: string };
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
+        return {
+          ok: false,
+          expired: false,
+          error: new ApiError(res.status, body?.error?.code ?? 'HTTP_ERROR', body?.error?.message ?? 'The server is busy. Try again in a moment.'),
+        };
+      }
+      const body = (await res.json()) as { accessToken: string; user?: MeResponse };
       tokenStore.set(body.accessToken);
-      return true;
+      if (body.user) onSessionUser(body.user);
+      return { ok: true, user: body.user ?? null };
     } catch {
-      return false;
+      // fetch rejected (offline, DNS, connection reset) or the body could not be read.
+      return { ok: false, expired: false, error: new ApiError(0, 'NETWORK', NETWORK_MESSAGE) };
     } finally {
       setTimeout(() => (refreshing = null), 0);
     }
   })();
   return refreshing;
+}
+
+/** True when a new access token was obtained. Use refreshSession() to tell "expired" from "try later". */
+export async function refreshAccessToken(): Promise<boolean> {
+  return (await refreshSession()).ok;
 }
 
 type Json = Record<string, unknown> | unknown[];
@@ -98,18 +128,22 @@ export async function api<T = unknown>(path: string, opts: RequestOpts = {}): Pr
     });
   };
 
-  let res: Response;
-  try {
-    res = await doFetch();
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') throw err;
-    throw new ApiError(0, 'NETWORK', 'No connection. Check your internet and try again.');
-  }
-  if (res.status === 401 && !opts.noRefresh) {
-    if (await refreshAccessToken()) res = await doFetch();
-    else {
-      onSessionExpired();
+  const send = async () => {
+    try {
+      return await doFetch();
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') throw err;
+      throw new ApiError(0, 'NETWORK', NETWORK_MESSAGE);
     }
+  };
+
+  let res = await send();
+  if (res.status === 401 && !opts.noRefresh) {
+    const refreshed = await refreshSession();
+    if (refreshed.ok) res = await send();
+    else if (refreshed.expired) onSessionExpired();
+    // Could not reach the server or it is failing: not a sign-out. Keep the session and report it.
+    else throw refreshed.error;
   }
   if (res.status === 204) return undefined as T;
   const isJson = res.headers.get('content-type')?.includes('application/json');
@@ -131,10 +165,15 @@ export async function downloadFile(path: string, fallbackName: string, query?: R
       credentials: 'include',
     });
   let res = await go();
-  if (res.status === 401 && (await refreshAccessToken())) res = await go();
+  if (res.status === 401) {
+    const refreshed = await refreshSession();
+    if (refreshed.ok) res = await go();
+    else if (!refreshed.expired) throw refreshed.error;
+  }
   if (!res.ok) {
+    // A proxy error page can be JSON without an `error` object: do not crash on it.
     const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
-    throw new ApiError(res.status, body?.error.code ?? 'HTTP_ERROR', body?.error.message ?? 'Download failed.');
+    throw new ApiError(res.status, body?.error?.code ?? 'HTTP_ERROR', body?.error?.message ?? 'Download failed.');
   }
   const blob = await res.blob();
   const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;

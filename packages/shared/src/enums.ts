@@ -4,6 +4,21 @@
 export const Role = { STUDENT: 'STUDENT', FACULTY: 'FACULTY', HEAD: 'HEAD', ADMIN: 'ADMIN' } as const;
 export type Role = (typeof Role)[keyof typeof Role];
 
+/**
+ * Accounts come in two categories that never mix (design 09):
+ *  - STUDENT: signs up with the university email, placed by the roster.
+ *  - STAFF (faculty, head, admin): created by an admin with a temporary password.
+ * A role can change inside the staff category; it can never cross the line.
+ */
+export const STAFF_ROLES = ['FACULTY', 'HEAD', 'ADMIN'] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+export type RoleCategory = 'STUDENT' | 'STAFF';
+export const isStaffRole = (role: string): role is StaffRole => (STAFF_ROLES as readonly string[]).includes(role);
+export const roleCategory = (role: Role): RoleCategory => (role === 'STUDENT' ? 'STUDENT' : 'STAFF');
+
+/** How long an admin-issued temporary password can be used for the first sign-in. */
+export const TEMP_PASSWORD_TTL_DAYS = 7;
+
 export const UserStatus = { PENDING: 'PENDING', ACTIVE: 'ACTIVE', BLOCKED: 'BLOCKED' } as const;
 export type UserStatus = (typeof UserStatus)[keyof typeof UserStatus];
 
@@ -11,6 +26,8 @@ export type UserStatus = (typeof UserStatus)[keyof typeof UserStatus];
 export const AccountState = {
   PENDING: 'PENDING',
   BLOCKED: 'BLOCKED',
+  /** Signed in with a temporary password: nothing works until a permanent one is set. */
+  PASSWORD_CHANGE: 'PASSWORD_CHANGE',
   ONBOARDING: 'ONBOARDING',
   ID_MISMATCH: 'ID_MISMATCH',
   ACTIVE: 'ACTIVE',

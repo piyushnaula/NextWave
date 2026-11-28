@@ -62,7 +62,9 @@ export class LiveKitService {
       canPublishSources: LiveKitService.sources(i.host, i.micAllowed),
       canPublishData: i.host,
       canUpdateOwnMetadata: false,
-      roomAdmin: i.host,
+      // No roomAdmin: with it a host could call LiveKit's room API directly and remove or
+      // re-permission people with no ban row and no audit entry. The API does those calls.
+      roomAdmin: false,
     });
     return at.toJwt();
   }

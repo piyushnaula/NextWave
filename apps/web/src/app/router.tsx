@@ -11,8 +11,10 @@ import {
 } from '../features/access/AccessPages';
 import { LoginPage } from '../features/auth/LoginPage';
 import { OnboardingPage } from '../features/auth/OnboardingPage';
+import { SetPasswordPage } from '../features/auth/SetPasswordPage';
 import { SignupPage } from '../features/auth/SignupPage';
 import { AppShell } from '../shells/AppShell';
+import { onNotificationNavigate } from '../lib/push';
 import { homeFor, useAuth } from './auth';
 import { PublicOnly, RequireAuth } from './guards';
 
@@ -196,6 +198,14 @@ export const router = createBrowserRouter([
       },
       { path: '/reset-password', element: <SignupPage initialMode="reset" /> },
       {
+        path: '/set-password',
+        element: (
+          <RequireAuth allowStates={['PASSWORD_CHANGE']}>
+            <SetPasswordPage />
+          </RequireAuth>
+        ),
+      },
+      {
         path: '/onboarding',
         element: (
           <RequireAuth allowStates={['ONBOARDING']}>
@@ -316,3 +326,6 @@ export const router = createBrowserRouter([
     ],
   },
 ]);
+
+// The service worker asks an open tab to go to the notification's link; route it in-app.
+onNotificationNavigate((link) => void router.navigate(link));

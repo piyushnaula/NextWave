@@ -860,8 +860,14 @@ export class CanvasService {
     await this.store.setHostOnBoard(meetingId, false);
     const board = await this.prisma.canvasBoard.findUnique({ where: { meetingId } });
     if (!board || !(await this.store.isLoaded(board.id))) return;
-    for (let i = 0; i < 20 && (await this.store.pendingWork(board.id)); i++)
-      await this.flush(board.id);
+    // A failed flush must not stop the snapshot and the clean-up below: the board would otherwise
+    // stay in memory for good with no recap. The snapshot is taken from the live copy anyway.
+    try {
+      for (let i = 0; i < 20 && (await this.store.pendingWork(board.id)); i++)
+        await this.flush(board.id);
+    } catch (err) {
+      this.logger.error(`canvas ${board.id}: final flush failed: ${(err as Error).message}`);
+    }
     const els = await this.store.all(board.id);
     const seq = await this.store.seq(board.id);
     const key = `canvas/${board.id}/final-${seq}.json`;

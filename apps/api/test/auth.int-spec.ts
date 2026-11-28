@@ -2,10 +2,11 @@ import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { MailService } from '../src/mail/mail.service';
-import { createApp, createUser, login, PASSWORD, resetDb, seedOrg } from './helpers';
+import { createApp, createUser, login, PASSWORD, resetDb, seedOrg, trackFlows } from './helpers';
 
 const prisma = new PrismaClient();
 let app: INestApplication;
+let flows: Map<string, string>;
 let mail: MailService;
 let org: Awaited<ReturnType<typeof seedOrg>>;
 const http = () => request(app.getHttpServer());
@@ -25,6 +26,7 @@ function cookieOf(res: request.Response): string {
 
 beforeAll(async () => {
   app = await createApp();
+  flows = trackFlows(app);
   mail = app.get(MailService);
 });
 afterAll(async () => {
@@ -53,7 +55,7 @@ describe('sign-up with email OTP + roster match', () => {
     const conv = await prisma.conversation.create({ data: { type: 'SECTION', unitId: org.secB.id, title: 'Sec B' } });
 
     await http().post('/api/v1/auth/signup/start').send({ name: 'Someone Else', email, password: 'Secret123' }).expect(202);
-    const res = await http().post('/api/v1/auth/signup/verify').send({ email, code: lastCode(email) }).expect(200);
+    const res = await http().post('/api/v1/auth/signup/verify').send({ email, code: lastCode(email), flowId: flows.get(email) }).expect(200);
     expect(res.body).toMatchObject({ rosterMatch: true, role: 'STUDENT', idMismatch: false, firstName: 'Piyush' });
 
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
@@ -66,23 +68,21 @@ describe('sign-up with email OTP + roster match', () => {
     expect(l.body.user.section.label).toBe('B.Tech CSE · 2023 · B');
   });
 
-  it('roster faculty → ACTIVE teacher with the roster classes, branch and can-teach subject', async () => {
+  it('roster faculty cannot sign up: staff accounts are created by an admin (design 09)', async () => {
     const staff = 'meera.joshi@gehu.ac.in';
     await prisma.rosterEntry.create({
-      data: { orgId: org.org.id, email: staff, name: 'Dr. Meera Joshi', role: 'FACULTY', extra: { assignments: [{ sectionId: org.secA.id, subjectId: org.subject.id }, { sectionId: org.secB.id, subjectId: org.subject.id }] } },
+      data: { orgId: org.org.id, email: staff, name: 'Dr. Meera Joshi', role: 'FACULTY', extra: { assignments: [{ sectionId: org.secA.id, subjectId: org.subject.id }] } },
     });
-    await http().post('/api/v1/auth/signup/start').send({ name: 'Meera Joshi', email: staff, password: 'Secret123' }).expect(202);
-    await http().post('/api/v1/auth/signup/verify').send({ email: staff, code: lastCode(staff) }).expect(200);
-    const user = await prisma.user.findUniqueOrThrow({ where: { email: staff } });
-    expect(user).toMatchObject({ status: 'ACTIVE', role: 'FACULTY' });
-    expect(await prisma.teachingAssignment.count({ where: { teacherId: user.id } })).toBe(2);
-    expect(await prisma.teacherCourse.findMany({ where: { teacherId: user.id }, select: { courseId: true } })).toEqual([{ courseId: org.course.id }]);
-    expect(await prisma.teacherSubject.findMany({ where: { teacherId: user.id }, select: { subjectId: true } })).toEqual([{ subjectId: org.subject.id }]);
+    const r = await http().post('/api/v1/auth/signup/start').send({ name: 'Meera Joshi', email: staff, password: 'Secret123' });
+    expect(r.status).toBe(403);
+    expect(r.body.error.code).toBe('STAFF_SIGNUP_CLOSED');
+    expect(mail.testOutbox).toHaveLength(0);
+    expect(await prisma.user.count({ where: { email: staff } })).toBe(0);
   });
 
   it('not in roster → PENDING (FR-3)', async () => {
     await http().post('/api/v1/auth/signup/start').send({ name: 'Kavya Rawat', email: 'kavyarawat.240121088@gehu.ac.in', password: 'Secret123' }).expect(202);
-    const res = await http().post('/api/v1/auth/signup/verify').send({ email: 'kavyarawat.240121088@gehu.ac.in', code: lastCode('kavyarawat.240121088@gehu.ac.in') });
+    const res = await http().post('/api/v1/auth/signup/verify').send({ email: 'kavyarawat.240121088@gehu.ac.in', code: lastCode('kavyarawat.240121088@gehu.ac.in'), flowId: flows.get('kavyarawat.240121088@gehu.ac.in') });
     expect(res.body.rosterMatch).toBe(false);
     const l = await login(app, 'kavyarawat.240121088@gehu.ac.in', 'Secret123');
     expect(l.body.user.accountState).toBe('PENDING');
@@ -92,7 +92,7 @@ describe('sign-up with email OTP + roster match', () => {
   it('enrollment ID mismatch → flagged for the admin; chat stays on (FR-4)', async () => {
     await prisma.rosterEntry.create({ data: { orgId: org.org.id, email, name: 'Piyush Naula', enrollmentId: '230111574', role: 'STUDENT', sectionId: org.secB.id } });
     await http().post('/api/v1/auth/signup/start').send({ name: 'P N', email, password: 'Secret123' }).expect(202);
-    const res = await http().post('/api/v1/auth/signup/verify').send({ email, code: lastCode(email) });
+    const res = await http().post('/api/v1/auth/signup/verify').send({ email, code: lastCode(email), flowId: flows.get(email) });
     expect(res.body.idMismatch).toBe(true);
     expect(await prisma.adminFlag.count({ where: { type: 'ID_MISMATCH' } })).toBe(1);
     const user = await prisma.user.findUniqueOrThrow({ where: { email } });
@@ -115,15 +115,15 @@ describe('sign-up with email OTP + roster match', () => {
     const good = lastCode(email);
     const wrong = good === '000000' ? '111111' : '000000';
     for (let i = 4; i >= 1; i--) {
-      const r = await http().post('/api/v1/auth/signup/verify').send({ email, code: wrong });
+      const r = await http().post('/api/v1/auth/signup/verify').send({ email, code: wrong, flowId: flows.get(email) });
       expect(r.body.error.code).toBe('OTP_INVALID');
       expect(r.body.error.details.triesLeft).toBe(i);
     }
-    const locked = await http().post('/api/v1/auth/signup/verify').send({ email, code: wrong });
+    const locked = await http().post('/api/v1/auth/signup/verify').send({ email, code: wrong, flowId: flows.get(email) });
     expect(locked.status).toBe(429);
     expect(locked.body.error.code).toBe('OTP_LOCKED');
     // even the right code is refused while locked
-    const still = await http().post('/api/v1/auth/signup/verify').send({ email, code: good });
+    const still = await http().post('/api/v1/auth/signup/verify').send({ email, code: good, flowId: flows.get(email) });
     expect(still.body.error.code).toBe('OTP_LOCKED');
   });
 
@@ -222,7 +222,7 @@ describe('password reset', () => {
     await createUser(prisma, org.org.id, { email, role: 'FACULTY' });
     const { token } = await login(app, email);
     await http().post('/api/v1/auth/password-reset/start').send({ email, newPassword: 'Newpass123' }).expect(202);
-    await http().post('/api/v1/auth/password-reset/verify').send({ email, code: lastCode(email) }).expect(200);
+    await http().post('/api/v1/auth/password-reset/verify').send({ email, code: lastCode(email), flowId: flows.get(email) }).expect(200);
     await http().get('/api/v1/me').set('Authorization', `Bearer ${token}`).expect(401);
     await http().post('/api/v1/auth/login').send({ email, password: PASSWORD }).expect(401);
     await http().post('/api/v1/auth/login').send({ email, password: 'Newpass123' }).expect(200);

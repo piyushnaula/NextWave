@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Pu
 import { pushSubscriptionSchema, settingsUpdateSchema } from '@nextwave/shared';
 import { z } from 'zod';
 import { AuditService } from '../../audit/audit.service';
-import { AuthUser, CurrentUser } from '../../common/decorators/auth.decorators';
+import { AllowPasswordChange, AuthUser, CurrentUser } from '../../common/decorators/auth.decorators';
 import { AppError } from '../../common/errors/app-error';
 import { ZodPipe } from '../../common/pipes/zod.pipe';
 import { PrismaService } from '../../database/prisma.service';
@@ -24,6 +24,7 @@ export class MeController {
     private readonly audit: AuditService,
   ) {}
 
+  @AllowPasswordChange()
   @Get()
   get(@CurrentUser() user: AuthUser) {
     return this.me.build(user.id);

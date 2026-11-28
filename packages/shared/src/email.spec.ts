@@ -1,4 +1,4 @@
-import { parseUniversityEmail } from './email';
+import { parseUniversityEmail, suggestStaffEmail } from './email';
 
 describe('parseUniversityEmail', () => {
   it('reads the enrollment ID from a student address', () => {
@@ -32,5 +32,23 @@ describe('parseUniversityEmail', () => {
       studentPattern: '^([a-z-]+)\\.(\\d{6,12})@gehu\\.ac\\.in$',
     });
     expect(r.enrollmentId).toBe('230111523');
+  });
+});
+
+describe('suggestStaffEmail', () => {
+  it('builds first.last from a name, dropping titles, middle names and punctuation', () => {
+    expect(suggestStaffEmail('Dr. Meera Joshi')).toBe('meera.joshi@gehu.ac.in');
+    expect(suggestStaffEmail('  Prof Rakesh Kumar Bisht ')).toBe('rakesh.bisht@gehu.ac.in');
+    expect(suggestStaffEmail("Anita O'Neil-Semwal")).toBe('anita.oneilsemwal@gehu.ac.in');
+  });
+
+  it('gives a staff-pattern address, never a student one', () => {
+    expect(parseUniversityEmail(suggestStaffEmail('Meera Joshi 2')!).kind).toBe('STAFF');
+  });
+
+  it('returns null when there are not two usable words', () => {
+    expect(suggestStaffEmail('Meera')).toBeNull();
+    expect(suggestStaffEmail('Dr. 123')).toBeNull();
+    expect(suggestStaffEmail('')).toBeNull();
   });
 });

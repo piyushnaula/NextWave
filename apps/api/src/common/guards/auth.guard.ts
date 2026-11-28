@@ -1,12 +1,13 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Role } from '@nextwave/shared';
+import { ErrorCode, type Role } from '@nextwave/shared';
 import { TokenService } from '../../modules/auth/token.service';
-import { AuthedRequest, IS_PUBLIC, ROLES } from '../decorators/auth.decorators';
+import { ALLOW_PASSWORD_CHANGE, AuthedRequest, IS_PUBLIC, ROLES } from '../decorators/auth.decorators';
 import { AppError } from '../errors/app-error';
 
 /**
  * Global guard: every route requires a valid access token unless marked @Public().
+ * A session opened with a temporary password is limited to @AllowPasswordChange() routes.
  * Then checks @Roles(). Scope (which section/course) is checked in services.
  */
 @Injectable()
@@ -25,6 +26,12 @@ export class AuthGuard implements CanActivate {
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) throw AppError.unauthorized();
     req.user = await this.tokens.verifyAccess(header.slice(7));
+
+    // Temporary-password sessions (admin-created staff, first sign-in) can only set a password.
+    if (req.user.mustChangePassword) {
+      const allowed = this.reflector.getAllAndOverride<boolean>(ALLOW_PASSWORD_CHANGE, [ctx.getHandler(), ctx.getClass()]);
+      if (!allowed) throw AppError.forbidden('Set your own password before using NextWave.', ErrorCode.PASSWORD_CHANGE_REQUIRED);
+    }
 
     const roles = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, [ctx.getHandler(), ctx.getClass()]);
     if (roles && !roles.includes(req.user.role)) throw AppError.forbidden();

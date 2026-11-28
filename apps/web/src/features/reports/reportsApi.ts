@@ -12,11 +12,12 @@ import type {
   WarnInput,
 } from '@nextwave/shared';
 import { Ev } from '@nextwave/shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
 import { getSocket } from '../../lib/socket';
+import { nextBelowOffset } from './belowPaging';
 
 /** Refetch a query when the server says counts changed (appeal decided, record edited, …). */
 function useLiveRefresh(keys: readonly (readonly unknown[])[]) {
@@ -122,15 +123,23 @@ export type CourseFilters = {
   limit?: number;
   offset?: number;
 };
-export const useCourseReport = (f: CourseFilters) =>
-  useQuery({
-    queryKey: ['course-report', f],
-    queryFn: () =>
+/**
+ * The course report with its below-limit list paged: page 0 is the whole report, later pages
+ * only add `belowList` rows. An infinite query fetches each offset once and keeps the pages in
+ * order — two plain queries (offset 0 + "current page") re-appended page 0 as placeholder data.
+ */
+export const useCourseReportPages = (f: Omit<CourseFilters, 'offset'>) =>
+  useInfiniteQuery({
+    queryKey: ['course-report', 'pages', f],
+    queryFn: ({ pageParam }) =>
       api<CourseReport>('/reports/course', {
         query: Object.fromEntries(
-          Object.entries(f).filter(([, v]) => v !== undefined && v !== ''),
+          Object.entries({ ...f, offset: pageParam }).filter(([, v]) => v !== undefined && v !== ''),
         ) as Record<string, string | number>,
       }),
+    initialPageParam: 0,
+    getNextPageParam: (_last, pages) => nextBelowOffset(pages),
+    // Keep the previous selection on screen while a new filter loads (no spinner flash).
     placeholderData: (p) => p,
   });
 

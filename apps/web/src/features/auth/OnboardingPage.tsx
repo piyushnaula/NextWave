@@ -42,8 +42,20 @@ export function OnboardingPage() {
     }
   }
 
+  const [disputing, setDisputing] = useState(false);
   async function dispute() {
-    await api('/me/roster-dispute', { body: {} }).catch(() => undefined);
+    if (disputing) return;
+    setDisputing(true);
+    try {
+      await api('/me/roster-dispute', { body: {} });
+    } catch (err) {
+      // The report did not reach the admin: say so and stay here so the student can retry,
+      // instead of thanking them for a report nobody will see.
+      toast(err instanceof Error && err.message ? `Could not send your report: ${err.message}` : 'Could not send your report. Try again.', 'bad');
+      return;
+    } finally {
+      setDisputing(false);
+    }
     toast('Thanks — the admin will check your roster details.', 'info');
     navigate('/access');
   }
@@ -106,8 +118,8 @@ export function OnboardingPage() {
               <button type="button" className="btn btn-p" onClick={() => setStep(2)} style={{ flex: 1 }}>
                 Yes, this is me
               </button>
-              <button type="button" className="btn btn-g" onClick={dispute}>
-                Something is wrong
+              <button type="button" className="btn btn-g" onClick={dispute} disabled={disputing}>
+                {disputing ? 'Sending…' : 'Something is wrong'}
               </button>
             </div>
           </div>

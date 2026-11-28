@@ -24,6 +24,34 @@ export const ERP_COLUMN_ORDER = [
 ] as const;
 export type ErpColumn = (typeof ERP_COLUMN_ORDER)[number];
 
+/**
+ * Checks an email pattern typed by an admin. These patterns run against text from the public
+ * sign-up form, so a bad one is an outage: an invalid pattern throws on every request, and a
+ * "repeat inside a repeat" (like `(a+)+`) lets one crafted email freeze the server (ReDoS).
+ */
+export function emailPatternProblem(pattern: string, needsCapture = false): string | null {
+  if (!pattern.startsWith('^') || !pattern.endsWith('$')) return 'The pattern must start with ^ and end with $.';
+  let groups: number;
+  try {
+    // "pattern|" always matches the empty string, which tells us how many capture groups there are.
+    groups = (new RegExp(`${pattern}|`).exec('')?.length ?? 1) - 1;
+  } catch {
+    return 'This is not a valid pattern.';
+  }
+  if (/\([^()]*[+*][^()]*\)\s*[+*{]/.test(pattern)) return 'A repeated group that itself repeats (like (a+)+) is not allowed: one crafted email could freeze the server.';
+  if (needsCapture && groups < 1) return 'The student pattern needs brackets ( ) around the enrollment ID part.';
+  return null;
+}
+const emailPattern = (needsCapture: boolean) =>
+  z
+    .string()
+    .min(1)
+    .max(200)
+    .superRefine((p, ctx) => {
+      const problem = emailPatternProblem(p, needsCapture);
+      if (problem) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem });
+    });
+
 export const policySchema = z.object({
   auth: z.object({
     allowedDomain: z.literal('gehu.ac.in'),
@@ -34,8 +62,8 @@ export const policySchema = z.object({
       lockoutMinutes: z.union([z.literal(15), z.literal(30)]),
     }),
     sessionTtlDays: z.union([z.literal(7), z.literal(30)]),
-    studentEmailPattern: z.string().min(1).max(200),
-    staffEmailPattern: z.string().min(1).max(200),
+    studentEmailPattern: emailPattern(true),
+    staffEmailPattern: emailPattern(false),
   }),
   meeting: z.object({
     presenceCheckDefault: z.boolean(),

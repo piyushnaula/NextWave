@@ -38,9 +38,8 @@ async function media(kind: MediaKind, action: () => Promise<unknown>) {
  * Connects to the LiveKit room with our server-issued token and re-derives a plain view of the
  * participants on every room event. The SDK is imported lazily so it only loads on this route.
  */
-export function useLiveRoom(conn: { url: string; token: string } | null) {
+export function useLiveRoom(conn: { url: string; token: string; attempt?: number } | null) {
   const roomRef = useRef<Room | null>(null);
-  const audioBox = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<ConnStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState<string | null>(null);
@@ -53,9 +52,28 @@ export function useLiveRoom(conn: { url: string; token: string } | null) {
     if (!conn) return;
     let room: Room | null = null;
     let cancelled = false;
+    // Remote audio plays from elements in a container this hook owns. It used to be a div the
+    // page rendered once status was 'connected' - but LiveKit hands over the tracks of people
+    // already talking while it connects, before that div existed, so a late joiner heard nobody.
+    const audio = document.createElement('div');
+    audio.hidden = true;
+    audio.dataset.livekitAudio = '';
+    document.body.appendChild(audio);
+    // A room whose effect was cleaned up (StrictMode double mount, a new token) must not write
+    // state any more: its late 'Disconnected' would otherwise mark the new room as dropped.
+    const live =
+      <A extends unknown[]>(fn: (...a: A) => void) =>
+      (...a: A) => {
+        if (!cancelled) fn(...a);
+      };
+    const tick = live(bump);
     setStatus('connecting');
+    setError(null);
+    setReason(null);
     void (async () => {
       const lk = await loadSdk();
+      // Cleaned up while the SDK was loading: do not open a connection nobody will close.
+      if (cancelled) return;
       room = new lk.Room({
         adaptiveStream: true,
         dynacast: true,
@@ -71,30 +89,40 @@ export function useLiveRoom(conn: { url: string; token: string } | null) {
       roomRef.current = room;
       const E = lk.RoomEvent;
       room
-        .on(E.ParticipantConnected, bump)
-        .on(E.ParticipantDisconnected, bump)
+        .on(E.ParticipantConnected, tick)
+        .on(E.ParticipantDisconnected, tick)
         .on(E.TrackSubscribed, (track: RemoteTrack) => {
-          if (track.kind === 'audio' && audioBox.current)
-            audioBox.current.appendChild(track.attach());
+          if (cancelled) return;
+          if (track.kind === 'audio') audio.appendChild(track.attach());
           bump();
         })
         .on(E.TrackUnsubscribed, (track: RemoteTrack) => {
+          // Always release the elements, also for a cancelled room (its disconnect lands here).
           track.detach().forEach((el) => el.remove());
-          bump();
+          tick();
         })
-        .on(E.TrackMuted, bump)
-        .on(E.TrackUnmuted, bump)
-        .on(E.LocalTrackPublished, bump)
-        .on(E.LocalTrackUnpublished, bump)
-        .on(E.ActiveSpeakersChanged, bump)
-        .on(E.ParticipantPermissionsChanged, bump)
-        .on(E.AudioPlaybackStatusChanged, bump)
-        .on(E.Reconnecting, () => setStatus('reconnecting'))
-        .on(E.Reconnected, () => setStatus('connected'))
-        .on(E.Disconnected, (r?: number) => {
-          setStatus('disconnected');
-          setReason(r != null ? (lk.DisconnectReason[r] ?? String(r)) : null);
-        });
+        .on(E.TrackMuted, tick)
+        .on(E.TrackUnmuted, tick)
+        .on(E.LocalTrackPublished, tick)
+        .on(E.LocalTrackUnpublished, tick)
+        .on(E.ActiveSpeakersChanged, tick)
+        .on(E.ParticipantPermissionsChanged, tick)
+        .on(E.AudioPlaybackStatusChanged, tick)
+        .on(
+          E.Reconnecting,
+          live(() => setStatus('reconnecting')),
+        )
+        .on(
+          E.Reconnected,
+          live(() => setStatus('connected')),
+        )
+        .on(
+          E.Disconnected,
+          live((r?: number) => {
+            setStatus('disconnected');
+            setReason(r != null ? (lk.DisconnectReason[r] ?? String(r)) : null);
+          }),
+        );
       await room.connect(conn.url, conn.token);
       if (cancelled) return void room.disconnect();
       setStatus('connected');
@@ -108,8 +136,11 @@ export function useLiveRoom(conn: { url: string; token: string } | null) {
       cancelled = true;
       void room?.disconnect();
       roomRef.current = null;
+      // Whatever TrackUnsubscribed did not get to: the audio elements go with their container.
+      audio.remove();
     };
-  }, [conn?.token, conn?.url, bump]); // eslint-disable-line react-hooks/exhaustive-deps
+    // `attempt` lets the page ask for a new connection even if the server returned the same token.
+  }, [conn?.token, conn?.url, conn?.attempt, bump]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const participants: ParticipantView[] = useMemo(() => {
     const room = roomRef.current;
@@ -155,7 +186,6 @@ export function useLiveRoom(conn: { url: string; token: string } | null) {
     participants,
     micPermitted,
     canPlayAudio: roomRef.current?.canPlaybackAudio ?? true,
-    audioBox,
     startAudio: () => roomRef.current?.startAudio(),
     setMic: async (on: boolean) => {
       await media('microphone', async () => local()?.setMicrophoneEnabled(on)).finally(bump);

@@ -6,7 +6,7 @@ import { useAuth, useMe } from '../../app/auth';
 import { useOverlay } from '../../components/overlay';
 import { ErrorBox, PageHeader, Spinner, timeAgo } from '../../components/ui';
 import { api } from '../../lib/api';
-import { ChangePasswordCard, useSettings } from '../settings/SettingsPage';
+import { ChangePasswordCard, EnablePushControl, signOutEverywhere, useSettings } from '../settings/SettingsPage';
 import type { Teaching } from './sessionApi';
 
 const grid2 = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 } as const;
@@ -39,14 +39,17 @@ export function FacultySettingsPage() {
   const teaching = useQuery({ queryKey: ['att', 'teaching'], queryFn: () => api<Teaching>('/attendance/teaching') });
   const sessions = useQuery({ queryKey: ['me', 'sessions'], queryFn: () => api<{ id: string; device: string; lastUsedAt: string; isCurrent: boolean }[]>('/me/sessions') });
   const [newNote, setNewNote] = useState('');
-  const revoke = useMutation({ mutationFn: (id: string) => api(`/me/sessions/${id}`, { method: 'DELETE' }), onSuccess: () => void qc.invalidateQueries({ queryKey: ['me', 'sessions'] }) });
+  const revoke = useMutation({ mutationFn: (id: string) => api(`/me/sessions/${id}`, { method: 'DELETE' }), onSuccess: () => void qc.invalidateQueries({ queryKey: ['me', 'sessions'] }), onError: (e) => toast(e.message, 'bad') });
 
   if (settings.isLoading) return <Spinner />;
   if (settings.error || !settings.data) return <ErrorBox error={settings.error} />;
   const s = settings.data;
   const d = s.facultyDefaults;
-  const setD = (patch: Partial<FacultyDefaults>) => save.mutate({ facultyDefaults: { ...d, ...patch } } as Partial<SettingsResponse>, { onError: (e) => toast(e.message, 'bad') });
-  const setN = (k: keyof SettingsResponse['notifyPrefs'], v: boolean) => save.mutate({ notifyPrefs: { ...s.notifyPrefs, [k]: v } });
+  // Only the changed key goes to the server (it merges partial objects). Sending the whole
+  // object let two quick toggles overwrite each other. useSettings updates the cache at once,
+  // rolls back and shows the error if the save fails.
+  const setD = (patch: Partial<FacultyDefaults>) => save.mutate({ facultyDefaults: patch });
+  const setN = (k: keyof SettingsResponse['notifyPrefs'], v: boolean) => save.mutate({ notifyPrefs: { [k]: v } });
 
   // "DBMS 2023 A, B · DBMS Lab 2024 C"
   const teaches = (() => {
@@ -122,12 +125,16 @@ export function FacultySettingsPage() {
             <Toggle label="Reported message in my sections" checked={s.notifyPrefs.reportedMessage} onChange={(v) => setN('reportedMessage', v)} />
             <Toggle label="Chat messages" checked={s.notifyPrefs.chat} onChange={(v) => setN('chat', v)} />
           </div>
+          <EnablePushControl />
+          {/* Uncontrolled inputs saved on blur; `key` re-creates them when the saved value
+              changes, so a failed save snaps back. An emptied field is not sent (the API
+              rejects it), it just keeps the saved time. */}
           <div style={grid2}>
             <F label="Quiet from">
-              <input className="input" type="time" defaultValue={s.quietStart} onBlur={(e) => e.target.value !== s.quietStart && save.mutate({ quietStart: e.target.value })} />
+              <input key={s.quietStart} className="input" type="time" defaultValue={s.quietStart} onBlur={(e) => e.target.value && e.target.value !== s.quietStart && save.mutate({ quietStart: e.target.value })} />
             </F>
             <F label="Quiet until">
-              <input className="input" type="time" defaultValue={s.quietEnd} onBlur={(e) => e.target.value !== s.quietEnd && save.mutate({ quietEnd: e.target.value })} />
+              <input key={s.quietEnd} className="input" type="time" defaultValue={s.quietEnd} onBlur={(e) => e.target.value && e.target.value !== s.quietEnd && save.mutate({ quietEnd: e.target.value })} />
             </F>
           </div>
         </section>
@@ -156,9 +163,9 @@ export function FacultySettingsPage() {
               className="btn btn-d"
               onClick={async () => {
                 if (!(await confirm({ title: 'Sign out everywhere?', body: 'Every browser signed in to your account will be signed out, including this one.', confirmLabel: 'Sign out everywhere', danger: true }))) return;
-                await api('/auth/logout-all', { method: 'POST' }).catch(() => undefined);
-                await logout();
-                navigate('/login');
+                const done = await signOutEverywhere(logout);
+                if (done.ok) navigate('/login');
+                else toast(done.message, 'bad');
               }}
             >
               Sign out everywhere

@@ -64,7 +64,7 @@ export const AnnouncementCard = forwardRef<HTMLElement, { a: AnnouncementItem; o
                 key={f.id}
                 type="button"
                 className="file"
-                onClick={() => void openAttachment(f.id).catch((e: Error) => toast(e.message))}
+                onClick={() => void openAttachment(f.id).catch((e: Error) => toast(e.message, 'bad'))}
               >
                 <span className={`badge ${KIND_BADGE[f.kind] ?? 'b-mute'}`}>{f.kind}</span>
                 {f.fileName}

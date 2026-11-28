@@ -4,7 +4,8 @@ import { Link } from 'react-router-dom';
 import { Dialog, useOverlay } from '../../components/overlay';
 import { Badge, EmptyState, ErrorBox, fmtDate, Spinner } from '../../components/ui';
 import { api } from '../../lib/api';
-import { AdminUserRow, courseOptions, ROLE_BADGE, sectionOptions, useTree } from './adminApi';
+import { AdminUserRow, courseOptions, isStaff, ROLE_BADGE, useTree } from './adminApi';
+import { AddStaffDialog, STAFF_ROLE_OPTIONS } from './StaffDialogs';
 
 const ROLES = ['STUDENT', 'FACULTY', 'HEAD', 'ADMIN'] as const;
 const label = (r: string) => r.charAt(0) + r.slice(1).toLowerCase();
@@ -26,6 +27,7 @@ export function UsersTab() {
   const qc = useQueryClient();
   const { toast } = useOverlay();
   const [editing, setEditing] = useState<AdminUserRow | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const list = useInfiniteQuery({
     queryKey: ['admin', 'users', dq, role],
@@ -45,7 +47,7 @@ export function UsersTab() {
 
   return (
     <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 200px', gap: 12, marginBottom: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 200px auto', gap: 12, marginBottom: 14 }}>
         <input className="input" placeholder="Search name, email or enrollment ID" aria-label="Search users" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input" aria-label="Role filter" value={role} onChange={(e) => setRole(e.target.value)}>
           <option value="">Any role</option>
@@ -55,7 +57,14 @@ export function UsersTab() {
             </option>
           ))}
         </select>
+        <button type="button" className="btn btn-p" onClick={() => setAdding(true)}>
+          Add staff
+        </button>
       </div>
+      <p className="muted" style={{ fontSize: 'var(--fs-xs)', margin: '-6px 0 12px' }}>
+        Students join by signing up with their university email (roster or approval). Faculty, heads and office staff are added here with a temporary password. A student account never becomes a staff
+        account.
+      </p>
       <section className="card" style={{ overflow: 'hidden' }}>
         {list.isLoading ? (
           <Spinner />
@@ -76,6 +85,7 @@ export function UsersTab() {
                   {u.email}
                 </span>
                 {u.status === 'BLOCKED' ? <Badge tone="bad">blocked</Badge> : <Badge tone={ROLE_BADGE[u.role]}>{u.role.toLowerCase()}</Badge>}
+                {u.mustChangePassword && u.status !== 'BLOCKED' && <Badge tone="warn">temporary password</Badge>}
                 <span className="muted" style={{ marginLeft: 'auto', fontSize: 'var(--fs-xs)' }}>
                   {u.status === 'BLOCKED' ? `blocked ${fmtDate(u.updatedAt)}${u.blockedReason ? ` · ${u.blockedReason}` : ''}` : u.context}
                 </span>
@@ -83,10 +93,14 @@ export function UsersTab() {
                   <button type="button" className="btn btn-g btn-xs" onClick={() => unblock.mutate(u.id)} disabled={unblock.isPending}>
                     Unblock
                   </button>
-                ) : (
+                ) : isStaff(u.role) ? (
                   <button type="button" className="btn btn-g btn-xs" onClick={() => setEditing(u)}>
                     Change role
                   </button>
+                ) : (
+                  <Link to={`/admin/users/${u.id}`} className="btn btn-g btn-xs">
+                    Open
+                  </Link>
                 )}
               </li>
             ))}
@@ -101,22 +115,23 @@ export function UsersTab() {
         </div>
       )}
       {editing && <ChangeRoleDialog user={editing} onClose={() => setEditing(null)} />}
+      {adding && <AddStaffDialog onClose={() => setAdding(false)} />}
     </div>
   );
 }
 
+/** Staff only: faculty ↔ head ↔ admin. Students are not offered here and the server refuses them. */
 export function ChangeRoleDialog({ user, onClose }: { user: Pick<AdminUserRow, 'id' | 'name' | 'role'>; onClose: () => void }) {
   const tree = useTree();
   const qc = useQueryClient();
   const { toast } = useOverlay();
   const [role, setRole] = useState(user.role);
   const [courseId, setCourseId] = useState('');
-  const [sectionId, setSectionId] = useState('');
   const save = useMutation({
     mutationFn: () =>
       api(`/admin/users/${user.id}`, {
         method: 'PATCH',
-        body: { role, ...(role === 'HEAD' && courseId ? { courseId } : {}), ...(role === 'STUDENT' && sectionId ? { sectionId } : {}) },
+        body: { role, ...(role === 'HEAD' && courseId ? { courseId } : {}) },
       }),
     onSuccess: () => {
       toast('Role saved. The change is in the audit log.');
@@ -133,9 +148,9 @@ export function ChangeRoleDialog({ user, onClose }: { user: Pick<AdminUserRow, '
             Role
           </span>
           <select className="input" value={role} onChange={(e) => setRole(e.target.value as typeof role)}>
-            {ROLES.map((r) => (
-              <option key={r} value={r}>
-                {label(r)}
+            {STAFF_ROLE_OPTIONS.map((r) => (
+              <option key={r.value} value={r.value}>
+                {r.label}
               </option>
             ))}
           </select>
@@ -155,29 +170,15 @@ export function ChangeRoleDialog({ user, onClose }: { user: Pick<AdminUserRow, '
             </select>
           </label>
         )}
-        {role === 'STUDENT' && user.role !== 'STUDENT' && (
-          <label>
-            <span className="label" style={{ display: 'block', marginBottom: 6 }}>
-              Section
-            </span>
-            <select className="input" value={sectionId} onChange={(e) => setSectionId(e.target.value)}>
-              <option value="">Choose a section…</option>
-              {sectionOptions(tree.data).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         <p className="muted" style={{ fontSize: 'var(--fs-xs)' }}>
-          A role set here overrides the roster. The person is signed out of open sessions so the new role takes effect.
+          Staff roles only: a staff account cannot become a student account. Saving a new role signs the person out on every device; they sign in again with the new role.
+          {role === 'HEAD' ? ' A head has one course: the course chosen here replaces any course they head now.' : user.role === 'HEAD' ? ' They stop being head of their course.' : ''}
         </p>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" className="btn btn-g" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn btn-p" disabled={save.isPending || role === user.role} onClick={() => save.mutate()}>
+          <button type="button" className="btn btn-p" disabled={save.isPending || role === user.role || (role === 'HEAD' && !courseId)} onClick={() => save.mutate()}>
             {save.isPending ? 'Saving…' : 'Save role'}
           </button>
         </div>

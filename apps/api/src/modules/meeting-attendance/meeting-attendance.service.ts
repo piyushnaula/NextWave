@@ -423,6 +423,9 @@ export class MeetingAttendanceService {
     await this.prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`att-recompute:${sessionId}`}))`;
+        // Same row lock a teacher's edit and finalize take: the records read below cannot change
+        // under us, so a mark the teacher just set is seen (and kept) instead of being overwritten.
+        await tx.$queryRaw`SELECT 1 FROM attendance_sessions WHERE id = ${sessionId}::uuid FOR UPDATE`;
         const session = await tx.attendanceSession.findUniqueOrThrow({ where: { id: sessionId } });
         if (session.status === 'FINAL' || !session.meetingId) return;
         const check = await tx.presenceCheck.findFirst({
@@ -617,7 +620,7 @@ export class MeetingAttendanceService {
     if (
       user.role === 'HEAD' &&
       m.unitId &&
-      (await this.org.canManageSection(user.id, 'HEAD', m.unitId))
+      (await this.org.isHeadOfSection(user.id, user.role, m.unitId))
     )
       return { canEdit: true };
     throw AppError.notFound('Meeting not found.');

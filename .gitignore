@@ -17,3 +17,8 @@ apps/web/public/fonts/
 *.tsbuildinfo
 # k6 inputs exported from a local database (emails)
 load-tests/data/
+# production secrets and TLS keys (infra/prod.env.example is the tracked template)
+infra/prod.env
+infra/certs/
+*.pem
+*.key

@@ -159,6 +159,22 @@ export class OrgQueryService {
     return [...set];
   }
 
+  /**
+   * Sections under the courses this person HEADS. This is the only source of head authority
+   * (editing other teachers' sessions, deciding appeals, reading every subject's register).
+   * manageableSectionIds also contains sections the head merely teaches in; using it for head
+   * checks gave a head who teaches one class in another course head powers over that section.
+   */
+  async headedSectionIds(userId: string): Promise<string[]> {
+    const set = new Set<string>();
+    for (const c of await this.headedCourseIds(userId)) for (const s of await this.sectionsUnder(c)) set.add(s);
+    return [...set];
+  }
+
+  async isHeadOfSection(userId: string, role: string, sectionId: string): Promise<boolean> {
+    return role === 'HEAD' && (await this.headedSectionIds(userId)).includes(sectionId);
+  }
+
   async canManageSection(userId: string, role: string, sectionId: string): Promise<boolean> {
     const ids = await this.manageableSectionIds(userId, role);
     return ids === 'ALL' || ids.includes(sectionId);

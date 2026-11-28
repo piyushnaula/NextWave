@@ -59,7 +59,12 @@ export interface AdminUserRow {
   idMismatch: boolean;
   updatedAt: string;
   context: string;
+  /** Staff only: still on the admin-issued temporary password. */
+  mustChangePassword: boolean;
 }
+
+/** Students and staff are separate kinds of account; a role never crosses between them. */
+export const isStaff = (role: AdminUserRow['role']) => role !== 'STUDENT';
 
 export const ROLE_BADGE: Record<AdminUserRow['role'], 'mute' | 'blue' | 'ink' | 'ok'> = {
   STUDENT: 'mute',

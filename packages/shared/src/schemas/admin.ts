@@ -37,16 +37,20 @@ export const timetableSlotSchema = z
   .refine((v) => v.startTime < v.endTime, { message: 'End time must be after start time.', path: ['endTime'] });
 
 // ── people ──
+/**
+ * Sign-up approvals are for students only (design 09): staff never sign up, an admin creates
+ * their account. `role` stays in the body so an old client sending a staff role gets a clear 400.
+ */
 export const approvalDecisionSchema = z.discriminatedUnion('decision', [
   z.object({
     decision: z.literal('APPROVE'),
-    role: z.enum(['STUDENT', 'FACULTY', 'HEAD', 'ADMIN']),
+    role: z.literal('STUDENT', { errorMap: () => ({ message: 'Only students are approved here. Create staff accounts under Users › Add staff.' }) }).default('STUDENT'),
     sectionId: uuid.nullable().optional(),
-    courseId: uuid.nullable().optional(),
   }),
   z.object({ decision: z.literal('REJECT'), reason: z.string().trim().max(300).optional() }),
 ]);
 
+/** The service refuses a role on the other side of the student/staff line (ROLE_CATEGORY_LOCKED). */
 export const updateUserSchema = z
   .object({
     role: z.enum(['STUDENT', 'FACULTY', 'HEAD', 'ADMIN']).optional(),
@@ -54,6 +58,28 @@ export const updateUserSchema = z
     courseId: uuid.nullable().optional(),
   })
   .refine((v) => v.role !== undefined || v.sectionId !== undefined || v.courseId !== undefined, 'Nothing to change.');
+
+/** Admin creates a staff account; the server generates the temporary password. */
+export const createStaffSchema = z.object({
+  name: z.string().trim().min(2, 'Enter the full name.').max(100),
+  role: z.enum(['FACULTY', 'HEAD', 'ADMIN']),
+  /** Left out → generated from the name (first.last@domain). */
+  email: z.string().trim().toLowerCase().email('Enter a valid email.').max(254).optional(),
+  /** Required for a head: the course they run. */
+  courseId: uuid.nullable().optional(),
+});
+export type CreateStaffInput = z.infer<typeof createStaffSchema>;
+
+/** Returned once by create-staff and by "new temporary password". The password is never stored in clear. */
+export interface StaffCredentials {
+  id: string;
+  name: string;
+  email: string;
+  role: 'FACULTY' | 'HEAD' | 'ADMIN';
+  temporaryPassword: string;
+  /** ISO time after which the temporary password stops working. */
+  expiresAt: string;
+}
 
 export const blockUserSchema = z.object({ reason: z.string().trim().min(3, 'Add a reason.').max(300) });
 
@@ -71,7 +97,7 @@ export const usersQuerySchema = z.object({
 export const AUDIT_ACTION_GROUPS = {
   attendance: ['attendance.record.update', 'attendance.record.add'],
   finalize: ['attendance.finalize', 'attendance.unlock'],
-  role: ['user.role', 'user.approve', 'user.reject', 'user.block', 'user.unblock', 'user.section'],
+  role: ['user.role', 'user.approve', 'user.reject', 'user.block', 'user.unblock', 'user.section', 'user.staff.create', 'user.temp_password'],
   roster: ['roster.import', 'roster.undo'],
   canvas: ['canvas.clear', 'canvas.undo_clear', 'canvas.restore'],
 } as const;
